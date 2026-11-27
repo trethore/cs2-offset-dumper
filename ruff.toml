@@ -1,0 +1,6 @@
+target-version = "py312"
+line-length = 120
+extend-exclude = ["target"]
+
+[lint]
+extend-select = ["I", "EXE", "SIM117"]

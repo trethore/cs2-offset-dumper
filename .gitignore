@@ -1,0 +1,15 @@
+# IDE config dirs
+.idea/
+.vscode/**
+!.vscode/settings.json
+.zed/**
+!.zed/settings.json
+
+# Cargo
+target/
+
+# Env Variables
+.env
+
+# MacOS
+.DS_Store
