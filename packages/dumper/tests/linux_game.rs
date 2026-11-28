@@ -39,6 +39,9 @@ const ENTITY_LIST: &str = "dwEntityList";
 const NEXT_BUTTON: usize = 0x1508;
 const BUTTON: u64 = 0x1480;
 const POOL_COUNT: usize = 0x456c;
+const CLIENT_STATE_CODE: u64 = 0xb00;
+const CLIENT_STATE_END: u64 = 0xd00;
+const PREDICTION_RVA: u64 = 0xa80;
 const FIELD_OFFSET: u64 = 24;
 
 fn module(name: &str, base: u64, interface: &str) -> ElfModule {
@@ -103,10 +106,23 @@ fn inspect_fixture(edit: impl FnOnce(&mut [u8])) -> Result<(TempDir, GameDump, M
 			instance_rva: Some(NETWORK_SERVICE),
 		});
 	}
+	let mut client: ElfModule = module(CLIENT, CLIENT_BASE, "Source2ClientPrediction001");
+	if let Some(Registrations::Read { entries }) = &mut client.registrations {
+		entries[0].instance_rva = Some(PREDICTION_RVA);
+	}
+	client.executable_segments.push(ExecutableSegment {
+		rva: CLIENT_STATE_CODE,
+		size: CLIENT_STATE_END - CLIENT_STATE_CODE,
+	});
+	client.data_segments = vec![
+		DATA_START..SECOND_CODE,
+		SECOND_CODE + CODE_SIZE..CLIENT_STATE_CODE,
+		CLIENT_STATE_END..MODULE_SIZE,
+	];
 	let report: ModuleReport = ModuleReport {
 		skipped: vec![],
 		modules: vec![
-			module(CLIENT, CLIENT_BASE, "Source2ClientPrediction001"),
+			client,
 			module("libinputsystem.so", INPUT_BASE, "InputSystemVersion001"),
 			engine,
 			module("libschemasystem.so", SCHEMA_BASE, "SchemaSystem_001"),
@@ -205,7 +221,7 @@ fn shared_exports_keep_native_module_names_and_values() -> Result<()> {
 	assert_eq!(read_json(&dir, "buttons.json")?[CLIENT]["jump"], BUTTON_STATE);
 	assert_eq!(
 		read_json(&dir, "interfaces.json")?[CLIENT]["Source2ClientPrediction001"],
-		INSTANCE
+		PREDICTION_RVA
 	);
 	let offsets: Value = read_json(&dir, "offsets.json")?;
 	assert_eq!(offsets[ENGINE][BUILD_KEY], DATA_START);
@@ -426,5 +442,68 @@ fn ambiguous_controller_and_member_load_leave_other_results_intact() -> Result<(
 	assert!(offsets[ENGINE][LOCAL_PLAYER][UNAVAILABLE].is_string());
 	assert_eq!(offsets[CLIENT][VIEW_RENDER]["found"], RENDERER_SLOT);
 	assert_eq!(offsets[ENGINE][DELTA_TICK]["found"], DELTA_MEMBER);
+	Ok(())
+}
+
+const GLOW: &str = "dwGlowManager";
+const PAWN: &str = "dwLocalPlayerPawn";
+const PLANTED: &str = "dwPlantedC4";
+const WEAPON: &str = "dwWeaponC4";
+const RESERVATION: &str = "dwServerConfirmedReservation";
+const GLOW_SLOT: u64 = 0xa00;
+const PLANTED_HEAD: u64 = 0xa08;
+const WEAPON_STORAGE: u64 = 0xa10;
+const RESERVATION_SLOT: u64 = 0xa18;
+const PAWN_MEMBER: u64 = 0x58;
+
+#[test]
+fn exports_client_slots_even_when_mode_specific_state_is_empty() -> Result<()> {
+	let (_, game, report) = inspect_fixture(|_| {})?;
+	let result: AnalysisResult = game.into_analysis(&report)?;
+	for (key, rva) in [
+		(GLOW, GLOW_SLOT),
+		(PAWN, PREDICTION_RVA + PAWN_MEMBER),
+		(PLANTED, PLANTED_HEAD),
+		(WEAPON, WEAPON_STORAGE),
+		(RESERVATION, RESERVATION_SLOT),
+	] {
+		assert_eq!(result.offsets[CLIENT][key], rva, "{key}");
+	}
+	Ok(())
+}
+
+#[test]
+fn mismatched_client_producers_and_types_are_not_exported() -> Result<()> {
+	const WEAPON_APPEND: usize = 0x1b20;
+	const HEAD_INSERT: usize = 0x1b60;
+	const PAWN_SAVE: usize = 0x1ba0;
+	const RESERVATION_NAME: usize = 0x1d28;
+	let result: Value = dump(|bytes| {
+		for offset in [WEAPON_APPEND, HEAD_INSERT, PAWN_SAVE, RESERVATION_NAME] {
+			bytes[offset] = 0;
+		}
+	})?;
+	let offsets: &Value = &result["offsets"][CLIENT];
+	for key in [PLANTED, WEAPON, PAWN, RESERVATION] {
+		assert!(offsets[key][UNAVAILABLE].is_string(), "{key}");
+	}
+	assert_eq!(offsets[GLOW]["found"], GLOW_SLOT);
+	Ok(())
+}
+
+#[test]
+fn reject_wrong_live_planted_type_and_disagreeing_weapon_uses() -> Result<()> {
+	const WEAPON_RIP_DISP: usize = 0x1b23;
+	let result: Value = dump(|bytes| {
+		// Leave both instruction sequences intact but give the append a different target.
+		bytes[WEAPON_RIP_DISP] ^= 1;
+		let glow: usize = (CLIENT_BASE + GLOW_SLOT) as usize;
+		let planted: usize = (CLIENT_BASE + PLANTED_HEAD) as usize;
+		bytes.copy_within(glow..glow + size_of::<u64>(), planted);
+	})?;
+	let offsets: &Value = &result["offsets"][CLIENT];
+	assert!(offsets[PLANTED][UNAVAILABLE].is_string());
+	assert!(offsets[WEAPON][UNAVAILABLE].is_string());
+	assert_eq!(offsets[RESERVATION]["found"], RESERVATION_SLOT);
 	Ok(())
 }

@@ -13,6 +13,7 @@ use memflow::prelude::v1::{MemoryView, PartialResultExt, Pod};
 use serde::Serialize;
 
 mod client;
+mod client_state;
 mod engine;
 mod export;
 mod globals;
@@ -52,6 +53,9 @@ pub struct GameDump {
 	pub build_number: Option<u32>,
 	/// Network-client members are byte displacements from the object, not RVAs.
 	/// dwNetworkGameClient is the engine-relative RVA of its pointer slot.
+	/// dwWeaponC4 is the RVA of the weapon vector's storage-pointer slot; dwPlantedC4 is the planted list's head slot.
+	/// dwLocalPlayerPawn is a slot within the prediction instance, expressed as a client RVA.
+	/// dwGlowManager and dwServerConfirmedReservation are pointer slots, as are
 	/// dwLocalPlayerController, dwViewRender, dwSensitivity and dwGameRules are client pointer slots. dwSensitivity_sensitivity
 	/// is the float displacement in the pointed-to convar. Window dimensions address i32 values.
 	/// Other entries are RVAs relative to the named ELF. dwGlobalVars, dwEntityList, dwGameEntitySystem, dwInputSystem and dwButtonList are
@@ -64,7 +68,8 @@ pub struct GameDump {
 impl GameDump {
 	pub fn inspect(mem: &mut impl MemoryView, report: &ModuleReport) -> Self {
 		let client: Result<&ElfModule> = module(report, CLIENT);
-		let scans: Result<client::Slots> = client.and_then(|m| client::scan(mem, m));
+		let prediction: Option<u64> = instance(report, CLIENT, "Source2ClientPrediction001").ok();
+		let scans: Result<client::Slots> = client.and_then(|m| client::scan(mem, m, prediction));
 		let buttons: Result<ButtonMap> = button_list(mem, report, &scans);
 		let head: Result<u64> = slot(&scans, |s| s.buttons);
 		let entity: Result<u64> = slot(&scans, |s| s.entity).and_then(|rva| entity_slot(mem, report, rva));
@@ -81,6 +86,14 @@ impl GameDump {
 					("dwCSGOInput", slot(&scans, |s| s.input).into()),
 					("dwLocalPlayerController", slot(&scans, |s| s.controller).into()),
 					("dwViewRender", slot(&scans, |s| s.view_render).into()),
+					("dwGlowManager", slot(&scans, |s| s.state.glow).into()),
+					("dwLocalPlayerPawn", slot(&scans, |s| s.state.pawn).into()),
+					("dwPlantedC4", slot(&scans, |s| s.state.planted).into()),
+					("dwWeaponC4", slot(&scans, |s| s.state.weapon).into()),
+					(
+						"dwServerConfirmedReservation",
+						slot(&scans, |s| s.state.reservation).into(),
+					),
 					("dwGameRules", slot(&scans, |s| s.game_rules).into()),
 					(
 						"dwSensitivity",

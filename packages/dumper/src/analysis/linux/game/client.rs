@@ -21,6 +21,7 @@ const NEXT_BUTTON: u64 = 0x88;
 const MAX_BUTTONS: usize = 256;
 
 pub(super) struct Slots {
+	pub state: super::client_state::StateSlots,
 	pub buttons: Option<u64>,
 	pub global_vars: Result<u64>,
 	pub entity: Option<u64>,
@@ -32,10 +33,11 @@ pub(super) struct Slots {
 	pub input: Option<u64>,
 }
 
-pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Slots> {
+pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule, prediction: Option<u64>) -> Result<Slots> {
 	let mut buttons: BTreeSet<u64> = BTreeSet::new();
 	let mut entity: BTreeSet<u64> = BTreeSet::new();
 	let mut entity_list: BTreeSet<u64> = BTreeSet::new();
+	let mut state: super::client_state::Candidates = super::client_state::Candidates::default();
 	let mut controllers: BTreeSet<u64> = BTreeSet::new();
 	let mut renderers: BTreeSet<u64> = BTreeSet::new();
 	let mut rules: BTreeSet<u64> = BTreeSet::new();
@@ -47,6 +49,7 @@ pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Slot
 		let bytes: Vec<u8> = mem
 			.read_raw(at(module.base, seg.rva)?.into(), usize::try_from(seg.size)?)
 			.data()?;
+		state.scan(&bytes, seg.rva);
 		// Both paths of the local-player getter return a pointer slot. Other
 		// split-screen getters have the same shape, so check the pointee's RTTI.
 		const CONTROLLER_LOAD: &[u8] = b"\xff\x90\x10\x03\x00\x00\x48\x8b\x05";
@@ -68,6 +71,7 @@ pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Slot
 	getters.retain(|rva| is_csgo_input(mem, module, *rva).unwrap_or(false));
 	buttons.retain(|rva| data_address(module, *rva, size_of::<u64>()).is_ok());
 	Ok(Slots {
+		state: state.resolve(mem, module, prediction),
 		buttons: unique(buttons),
 		controller: typed_slot(mem, module, controllers, b"19CCSPlayerController\0"),
 		view_render: typed_slot(mem, module, renderers, b"11CViewRender\0"),
@@ -124,7 +128,7 @@ pub(super) fn input_slot(mem: &mut impl MemoryView, module: &ElfModule, instance
 	Ok(rva)
 }
 
-fn typed_slot(
+pub(super) fn typed_slot(
 	mem: &mut impl MemoryView,
 	module: &ElfModule,
 	mut slots: BTreeSet<u64>,

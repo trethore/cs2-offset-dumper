@@ -109,6 +109,72 @@ decoy_slot: .quad renderer
  typed_object controller,19CCSPlayerController
  typed_object renderer,11CViewRender
 
+.org client+0xa00
+glow_slot: .quad glow
+planted_head: .quad 0
+weapon_storage: .quad 0
+reservation_slot: .quad 0
+ typed_object glow,12CGlowManager
+.org client+0xa80
+ typed_object prediction,11CPrediction
+.org prediction+0x58
+prediction_pawn: .quad 0,0
+
+.org client+0xb00
+ mov glow_slot(%rip),%r8
+ mov 0x18(%r8),%esi
+ test %esi,%esi
+.org client+0xb20
+ mov weapon_storage(%rip),%rax
+ mov %rbx,(%rax,%r12,8)
+ cmpb $0,0x270(%rbx)
+ mov weapon_storage(%rip),%rdx
+ movslq %esi,%rcx
+ xor %eax,%eax
+ .byte 0xeb,9
+.org client+0xb60
+ pxor %xmm2,%xmm2
+ mov %rbx,planted_head(%rip)
+ movups %xmm2,0x148(%rbx)
+ mov planted_head(%rip),%r14
+ test %r14,%r14
+ .byte 0x0f,0x84
+ .long 12
+ cmpb $0,0x160(%r14)
+.org client+0xba0
+ mov -0x34(%rbp),%eax
+ .byte 0x4d,0x89,0xac,0x24
+ .long prediction_pawn-prediction
+ .byte 0x41,0x89,0x84,0x24
+ .long 0x68
+ .byte 0x4d,0x39,0xac,0x24
+ .long prediction_pawn-prediction
+ .byte 0x0f,0x84
+ .long 24
+ .byte 0x49,0xc7,0x84,0x24
+ .long prediction_pawn-prediction+8,0
+ .byte 0x49,0xc7,0x84,0x24
+ .long prediction_pawn-prediction,0
+.org client+0xc00
+ mov %rax,%rdi
+ mov %rax,%rbx
+ call reservation_ctor
+ mov -0x100(%rbp),%rax
+ mov %rbx,reservation_slot(%rip)
+ lea -0x18(%rax),%rdi
+.org client+0xcc0
+reservation_ctor:
+ push %rbp
+ lea reservation_vtable(%rip),%rax
+ mov %rax,(%rdi)
+ pop %rbp
+ ret
+.org client+0xd00
+ .quad 0,reservation_info
+reservation_vtable: .quad lookup
+reservation_info: .quad 0,reservation_type
+reservation_type: .asciz "40CServerConfirmedReservationCheckCallback"
+
 .org 0x2000
 engine:
  mov %eax,%edx
