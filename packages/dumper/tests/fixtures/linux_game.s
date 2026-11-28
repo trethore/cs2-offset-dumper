@@ -22,6 +22,12 @@ lookup:
  mov %rdi,entity_list(%rip)
  .byte 0xe9
  .long lookup - . - 4
+.org client+0x80
+ lea clock_warning(%rip),%rdx
+ mov %rsi,global_slot(%rip)
+ mov %rdx,0x28(%rsi)
+ ret
+clock_warning: ret
 .org client+0x200
 input_object: .quad input_vtable
  .quad 0,type_info
@@ -32,6 +38,11 @@ type_name_input: .asciz "10CCSGOInput"
 buttons: .quad button
 entities: .quad entity_system
 entity_list: .quad entity_system
+global_slot: .quad global_vars
+.org client+0x430
+global_vars:
+.org global_vars+0x28
+ .quad clock_warning
 .org client+0x480
 button: .quad 2, jump
  .org button+0x30

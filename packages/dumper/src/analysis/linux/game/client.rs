@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use anyhow::{Context, Result, ensure};
 use memflow::prelude::v1::{MemoryView, PartialResultExt};
 
-use super::{ButtonMap, ElfModule, MAX_CODE, at, data_address, get, name, targets, unique};
+use super::{ButtonMap, ElfModule, MAX_CODE, at, data_address, get, globals, name, targets, unique};
 
 // mov rax,[rip+disp32] followed by either the button head/next getters,
 // or the entity lookup's 512-entry chunk selection.
@@ -22,6 +22,7 @@ const MAX_BUTTONS: usize = 256;
 
 pub(super) struct Slots {
 	pub buttons: Option<u64>,
+	pub global_vars: Result<u64>,
 	pub entity: Option<u64>,
 	pub entity_list: Option<u64>,
 	pub input: Option<u64>,
@@ -31,12 +32,14 @@ pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Slot
 	let mut buttons: BTreeSet<u64> = BTreeSet::new();
 	let mut entity: BTreeSet<u64> = BTreeSet::new();
 	let mut entity_list: BTreeSet<u64> = BTreeSet::new();
+	let mut globals: BTreeSet<(u64, u64)> = BTreeSet::new();
 	let mut getters: BTreeSet<u64> = BTreeSet::new();
 	for seg in &module.executable_segments {
 		ensure!(seg.size <= MAX_CODE, "client code segment too large");
 		let bytes: Vec<u8> = mem
 			.read_raw(at(module.base, seg.rva)?.into(), usize::try_from(seg.size)?)
 			.data()?;
+		globals::setters(&bytes, seg.rva, &mut globals);
 		targets(&bytes, seg.rva, LOAD, BUTTON_GETTER, &mut buttons);
 		targets(&bytes, seg.rva, LOAD, ENTITY_LOOKUP, &mut entity);
 		targets(&bytes, seg.rva, ENTITY_LIST_STORE, b"\xe9", &mut entity_list);
@@ -46,6 +49,7 @@ pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Slot
 	buttons.retain(|rva| data_address(module, *rva, size_of::<u64>()).is_ok());
 	Ok(Slots {
 		buttons: unique(buttons),
+		global_vars: globals::verified_slot(mem, module, &globals),
 		entity: unique(entity),
 		entity_list: unique(entity_list),
 		input: unique(getters),

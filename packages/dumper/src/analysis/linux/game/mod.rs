@@ -14,6 +14,7 @@ use serde::Serialize;
 
 mod client;
 mod export;
+mod globals;
 mod schemas;
 pub use schemas::Scope;
 
@@ -47,7 +48,7 @@ impl<T> From<Result<T>> for Finding<T> {
 pub struct GameDump {
 	pub buttons: Finding<ButtonMap>,
 	pub build_number: Option<u32>,
-	/// RVAs relative to the named ELF. dwEntityList, dwGameEntitySystem, dwInputSystem and dwButtonList are
+	/// RVAs relative to the named ELF. dwGlobalVars, dwEntityList, dwGameEntitySystem, dwInputSystem and dwButtonList are
 	/// pointer slots; dwPrediction, dwSoundSystem, dwGameTypes and dwSchemaSystem
 	/// are direct interface objects. dwBuildNumber addresses a u32. dwCSGOInput is the direct input object.
 	pub offsets: GameOffsets,
@@ -73,6 +74,7 @@ impl GameDump {
 				CLIENT,
 				BTreeMap::from([
 					("dwCSGOInput", slot(&scans, |s| s.input).into()),
+					("dwGlobalVars", scans.and_then(|s| s.global_vars).into()),
 					("dwButtonList", head.into()),
 					("dwGameEntitySystem", entity.into()),
 					("dwEntityList", entity_list.into()),

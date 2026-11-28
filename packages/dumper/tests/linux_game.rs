@@ -25,13 +25,15 @@ const CLIENT_BASE: u64 = 0x1000;
 const ENGINE_BASE: u64 = 0x2000;
 const SCHEMA_BASE: u64 = 0x3000;
 const INPUT_BASE: u64 = 0x18000;
-const CODE_SIZE: u64 = 0x80;
+const CODE_SIZE: u64 = 0x100;
 const DATA_START: u64 = 0x100;
 const MODULE_SIZE: u64 = 0x1000;
 const INSTANCE: u64 = 0x200;
 const BUTTON_SLOT: u64 = 0x400;
 const BUTTON_STATE: u64 = 0x4b0;
 const ENTITY_SLOT: u64 = 0x408;
+const GLOBAL_VARS: &str = "dwGlobalVars";
+const GLOBAL_SLOT: u64 = 0x418;
 const ENTITY_LIST_SLOT: u64 = 0x410;
 const ENTITY_LIST: &str = "dwEntityList";
 const NEXT_BUTTON: usize = 0x1508;
@@ -108,6 +110,7 @@ fn reads_native_game_data() -> Result<()> {
 	assert_eq!(offsets["dwButtonList"]["found"], BUTTON_SLOT);
 	assert_eq!(offsets[ENTITY_SYSTEM]["found"], ENTITY_SLOT);
 	assert_eq!(offsets[ENTITY_LIST]["found"], ENTITY_LIST_SLOT);
+	assert_eq!(offsets[GLOBAL_VARS]["found"], GLOBAL_SLOT);
 	assert_eq!(offsets["dwCSGOInput"]["found"], INSTANCE);
 	assert_eq!(
 		result["offsets"]["libinputsystem.so"]["dwInputSystem"]["found"],
@@ -218,5 +221,34 @@ fn stale_entity_list_slot_does_not_hide_entity_system() -> Result<()> {
 			.contains("disagrees")
 	);
 	assert_eq!(offsets[ENTITY_SYSTEM]["found"], ENTITY_SLOT);
+	Ok(())
+}
+
+#[test]
+fn wrong_clock_callback_rejects_only_the_global_vars_slot() -> Result<()> {
+	const CLOCK_CALLBACK: usize = 0x1458;
+	let result: Value = dump(|bytes| {
+		bytes[CLOCK_CALLBACK..CLOCK_CALLBACK + size_of::<u64>()].copy_from_slice(&CLIENT_BASE.to_le_bytes());
+	})?;
+	let offsets: &Value = &result["offsets"][CLIENT];
+	assert!(offsets[GLOBAL_VARS][UNAVAILABLE].is_string());
+	assert_eq!(offsets[ENTITY_LIST]["found"], ENTITY_LIST_SLOT);
+	Ok(())
+}
+
+#[test]
+fn ambiguous_global_setters_do_not_select_the_initialized_slot() -> Result<()> {
+	const FIRST_SETTER: usize = 0x1080;
+	const SECOND_SETTER: usize = 0x10b0;
+	const SETTER_SIZE: usize = 19;
+	let result: Value = dump(|bytes| {
+		bytes.copy_within(FIRST_SETTER..FIRST_SETTER + SETTER_SIZE, SECOND_SETTER);
+	})?;
+	assert!(
+		result["offsets"][CLIENT][GLOBAL_VARS][UNAVAILABLE]
+			.as_str()
+			.context("expected setter rejection")?
+			.contains("ambiguous")
+	);
 	Ok(())
 }
