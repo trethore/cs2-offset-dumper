@@ -47,7 +47,7 @@ impl<T> From<Result<T>> for Finding<T> {
 pub struct GameDump {
 	pub buttons: Finding<ButtonMap>,
 	pub build_number: Option<u32>,
-	/// RVAs relative to the named ELF. dwGameEntitySystem, dwInputSystem and dwButtonList are
+	/// RVAs relative to the named ELF. dwEntityList, dwGameEntitySystem, dwInputSystem and dwButtonList are
 	/// pointer slots; dwPrediction, dwSoundSystem, dwGameTypes and dwSchemaSystem
 	/// are direct interface objects. dwBuildNumber addresses a u32. dwCSGOInput is the direct input object.
 	pub offsets: GameOffsets,
@@ -60,7 +60,8 @@ impl GameDump {
 		let scans: Result<client::Slots> = client.and_then(|m| client::scan(mem, m));
 		let buttons: Result<ButtonMap> = button_list(mem, report, &scans);
 		let head: Result<u64> = slot(&scans, |s| s.buttons);
-		let entity: Result<u64> = entity_slot(mem, report, &scans);
+		let entity: Result<u64> = slot(&scans, |s| s.entity).and_then(|rva| entity_slot(mem, report, rva));
+		let entity_list: Result<u64> = slot(&scans, |s| s.entity_list).and_then(|rva| entity_slot(mem, report, rva));
 		let schema: Result<u64> = instance(report, SCHEMA, "SchemaSystem_001");
 		let schemas: Finding<Scopes> = schemas::read(mem, &schema, report).into();
 		let input_slot: Result<u64> = module(report, INPUT)
@@ -74,6 +75,7 @@ impl GameDump {
 					("dwCSGOInput", slot(&scans, |s| s.input).into()),
 					("dwButtonList", head.into()),
 					("dwGameEntitySystem", entity.into()),
+					("dwEntityList", entity_list.into()),
 				]),
 			),
 			(
@@ -117,9 +119,8 @@ fn button_list(mem: &mut impl MemoryView, report: &ModuleReport, scans: &Result<
 	let module: &ElfModule = module(report, CLIENT)?;
 	client::buttons(mem, module, slot(scans, |s| s.buttons)?)
 }
-fn entity_slot(mem: &mut impl MemoryView, report: &ModuleReport, scans: &Result<client::Slots>) -> Result<u64> {
+fn entity_slot(mem: &mut impl MemoryView, report: &ModuleReport, rva: u64) -> Result<u64> {
 	const ENTITY_MEMBER: u64 = 0x50;
-	let rva: u64 = slot(scans, |s| s.entity)?;
 	let client: &ElfModule = module(report, CLIENT)?;
 	let engine: &ElfModule = module(report, ENGINE)?;
 	let service: u64 = instance(report, ENGINE, "GameResourceServiceClientV001")?;
@@ -129,7 +130,7 @@ fn entity_slot(mem: &mut impl MemoryView, report: &ModuleReport, scans: &Result<
 	ensure!(object != 0, "game entity system is not initialized");
 	ensure!(
 		object == client_object,
-		"client entity lookup disagrees with engine resource service"
+		"client entity slot disagrees with engine resource service"
 	);
 	Ok(rva)
 }

@@ -12,6 +12,9 @@ const LEA: &[u8] = b"\x48\x8d\x05";
 const INPUT_DISPATCH: &[u8] = b"\x89\xd6\x48\x8b\x38\x48\x8b\x07";
 const BUTTON_GETTER: &[u8] = b"\xc3\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\x48\x8b\x87\x88\x00\x00\x00\xc3";
 const ENTITY_LOOKUP: &[u8] = b"\x41\xc1\xff\x09\x4d\x63\xff\x4a\x8b\x44\xf8\x10";
+// Entity-list initialization: normalize the flag in r8b, publish the object
+// from rdi to the client slot, then tail-call the shared initializer.
+const ENTITY_LIST_STORE: &[u8] = b"\x45\x0f\xb6\xc0\x48\x89\x3d";
 const BUTTON_NAME: u64 = 8;
 const BUTTON_STATE: u64 = 0x30;
 const NEXT_BUTTON: u64 = 0x88;
@@ -20,12 +23,14 @@ const MAX_BUTTONS: usize = 256;
 pub(super) struct Slots {
 	pub buttons: Option<u64>,
 	pub entity: Option<u64>,
+	pub entity_list: Option<u64>,
 	pub input: Option<u64>,
 }
 
 pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Slots> {
 	let mut buttons: BTreeSet<u64> = BTreeSet::new();
 	let mut entity: BTreeSet<u64> = BTreeSet::new();
+	let mut entity_list: BTreeSet<u64> = BTreeSet::new();
 	let mut getters: BTreeSet<u64> = BTreeSet::new();
 	for seg in &module.executable_segments {
 		ensure!(seg.size <= MAX_CODE, "client code segment too large");
@@ -34,6 +39,7 @@ pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Slot
 			.data()?;
 		targets(&bytes, seg.rva, LOAD, BUTTON_GETTER, &mut buttons);
 		targets(&bytes, seg.rva, LOAD, ENTITY_LOOKUP, &mut entity);
+		targets(&bytes, seg.rva, ENTITY_LIST_STORE, b"\xe9", &mut entity_list);
 		targets(&bytes, seg.rva, LEA, b"\xc3", &mut getters);
 	}
 	getters.retain(|rva| is_csgo_input(mem, module, *rva).unwrap_or(false));
@@ -41,6 +47,7 @@ pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Slot
 	Ok(Slots {
 		buttons: unique(buttons),
 		entity: unique(entity),
+		entity_list: unique(entity_list),
 		input: unique(getters),
 	})
 }

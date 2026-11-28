@@ -17,6 +17,11 @@ lookup:
 
  lea input_object(%rip),%rax
  ret
+.org client+0x60
+ movzbl %r8b,%r8d
+ mov %rdi,entity_list(%rip)
+ .byte 0xe9
+ .long lookup - . - 4
 .org client+0x200
 input_object: .quad input_vtable
  .quad 0,type_info
@@ -26,6 +31,7 @@ type_name_input: .asciz "10CCSGOInput"
 .org client+0x400
 buttons: .quad button
 entities: .quad entity_system
+entity_list: .quad entity_system
 .org client+0x480
 button: .quad 2, jump
  .org button+0x30

@@ -32,6 +32,8 @@ const INSTANCE: u64 = 0x200;
 const BUTTON_SLOT: u64 = 0x400;
 const BUTTON_STATE: u64 = 0x4b0;
 const ENTITY_SLOT: u64 = 0x408;
+const ENTITY_LIST_SLOT: u64 = 0x410;
+const ENTITY_LIST: &str = "dwEntityList";
 const NEXT_BUTTON: usize = 0x1508;
 const BUTTON: u64 = 0x1480;
 const POOL_COUNT: usize = 0x456c;
@@ -105,6 +107,7 @@ fn reads_native_game_data() -> Result<()> {
 	let offsets: &Value = &result["offsets"][CLIENT];
 	assert_eq!(offsets["dwButtonList"]["found"], BUTTON_SLOT);
 	assert_eq!(offsets[ENTITY_SYSTEM]["found"], ENTITY_SLOT);
+	assert_eq!(offsets[ENTITY_LIST]["found"], ENTITY_LIST_SLOT);
 	assert_eq!(offsets["dwCSGOInput"]["found"], INSTANCE);
 	assert_eq!(
 		result["offsets"]["libinputsystem.so"]["dwInputSystem"]["found"],
@@ -198,5 +201,22 @@ fn shared_exports_keep_native_module_names_and_values() -> Result<()> {
 	);
 	assert!(dir.path().join("_GlobalTypes.rs").is_file());
 	assert!(fs::read_to_string(dir.path().join("buttons.rs"))?.contains("// Module: libclient.so"));
+	Ok(())
+}
+
+#[test]
+fn stale_entity_list_slot_does_not_hide_entity_system() -> Result<()> {
+	let result: Value = dump(|bytes| {
+		let addr: usize = (CLIENT_BASE + ENTITY_LIST_SLOT) as usize;
+		bytes[addr..addr + size_of::<u64>()].copy_from_slice(&BUTTON.to_le_bytes());
+	})?;
+	let offsets: &Value = &result["offsets"][CLIENT];
+	assert!(
+		offsets[ENTITY_LIST][UNAVAILABLE]
+			.as_str()
+			.context("expected entity slot mismatch")?
+			.contains("disagrees")
+	);
+	assert_eq!(offsets[ENTITY_SYSTEM]["found"], ENTITY_SLOT);
 	Ok(())
 }
