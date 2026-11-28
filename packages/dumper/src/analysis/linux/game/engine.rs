@@ -8,6 +8,8 @@ use memflow::prelude::v1::{MemoryView, PartialResultExt};
 use std::collections::{BTreeMap, BTreeSet};
 
 type EngineOffsets = BTreeMap<&'static str, Finding<u64>>;
+const WIDTH: &str = "dwWindowWidth";
+const HEIGHT: &str = "dwWindowHeight";
 const BUILD: &str = "dwBuildNumber";
 const MAX_CLIENTS: &str = "dwNetworkGameClient_maxClients";
 const SIGNON: &str = "dwNetworkGameClient_signOnState";
@@ -53,6 +55,7 @@ fn client_slot(mem: &mut impl MemoryView, report: &ModuleReport) -> Result<u64> 
 #[derive(Default)]
 struct Candidates {
 	build: BTreeSet<u64>,
+	window: BTreeSet<(u64, u64)>,
 	members: BTreeMap<&'static str, BTreeSet<u64>>,
 }
 
@@ -158,6 +161,7 @@ fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Candidates> {
 		let bytes: Vec<u8> = mem
 			.read_raw(at(module.base, seg.rva)?.into(), usize::try_from(seg.size)?)
 			.data()?;
+		window_uses(&bytes, seg.rva, &mut candidates.window);
 		targets(&bytes, seg.rva, STORE, COPY, &mut candidates.build);
 		for site in MEMBER_USES {
 			site.collect(
@@ -179,7 +183,7 @@ pub(super) fn offsets(mem: &mut impl MemoryView, report: &ModuleReport) -> (Engi
 	let (engine, mut candidates) = match scan_result {
 		Ok(pair) => pair,
 		Err(error) => {
-			for key in [BUILD, SIGNON, MAX_CLIENTS, CLIENT_TICK, SERVER_TICK] {
+			for key in [BUILD, WIDTH, HEIGHT, SIGNON, MAX_CLIENTS, CLIENT_TICK, SERVER_TICK] {
 				offsets.insert(key, Finding::Unavailable(format!("{error:#}")));
 			}
 			return (offsets, None);
@@ -193,6 +197,14 @@ pub(super) fn offsets(mem: &mut impl MemoryView, report: &ModuleReport) -> (Engi
 			.context("missing or ambiguous labeled member load");
 		offsets.insert(key, disp.into());
 	}
+	let dims: Option<(u64, u64)> = unique(candidates.window);
+	for (key, rva) in [(WIDTH, dims.map(|pair| pair.0)), (HEIGHT, dims.map(|pair| pair.1))] {
+		let value: Result<u64> = rva.context("missing or ambiguous window-size getter").and_then(|rva| {
+			data_address(engine, rva, size_of::<i32>())?;
+			Ok(rva)
+		});
+		offsets.insert(key, value.into());
+	}
 	let build: Result<(u64, u32)> = read_build(mem, engine, candidates.build);
 	let number: Option<u32> = build.as_ref().ok().map(|(_, value)| *value);
 	offsets.insert(BUILD, build.map(|(rva, _)| rva).into());
@@ -204,4 +216,24 @@ fn read_build(mem: &mut impl MemoryView, module: &ElfModule, mut slots: BTreeSet
 	let value: u32 = get(mem, at(module.base, rva)?, 0)?;
 	ensure!(value != 0, "engine build number is not initialized");
 	Ok((rva, value))
+}
+
+// The fallback path copies two independent RIP-relative i32s to the width
+// and height out-parameters. Do not infer the second address by adjacency.
+fn window_uses(bytes: &[u8], rva: u64, out: &mut BTreeSet<(u64, u64)>) {
+	const WIDTH_STORE_HEIGHT_LOAD: &[u8] = b"\x41\x89\x04\x24\x8b\x05";
+	const HEIGHT_STORE_RETURN: &[u8] = b"\x89\x03\x5b\x41\x5c\x5d\xc3";
+	const LOAD: &[u8] = b"\x8b\x05";
+	for pos in memmem::find_iter(bytes, WIDTH_STORE_HEIGHT_LOAD) {
+		let end: usize = pos + WIDTH_STORE_HEIGHT_LOAD.len() + size_of::<i32>();
+		if !bytes
+			.get(end..)
+			.is_some_and(|tail| tail.starts_with(HEIGHT_STORE_RETURN))
+		{
+			continue;
+		}
+		if let (Some(w), Some(h)) = (rip_target(bytes, rva, pos, LOAD), rip_target(bytes, rva, end, LOAD)) {
+			out.insert((w, h));
+		}
+	}
 }

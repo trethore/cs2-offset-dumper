@@ -322,3 +322,55 @@ fn conflicting_signon_loads_do_not_hide_other_network_offsets() -> Result<()> {
 	assert_eq!(offsets[CLIENT_TICK]["found"], CLIENT_TICK_DISP);
 	Ok(())
 }
+
+const WIDTH: &str = "dwWindowWidth";
+const HEIGHT: &str = "dwWindowHeight";
+const RULES: &str = "dwGameRules";
+const SENSITIVITY: &str = "dwSensitivity";
+const SENSITIVITY_VALUE: &str = "dwSensitivity_sensitivity";
+const WIDTH_RVA: u64 = 0x158;
+const HEIGHT_RVA: u64 = 0x140;
+const RULES_SLOT: u64 = 0x600;
+const SENSITIVITY_SLOT: u64 = 0x690;
+const VALUE_FIELD: u64 = 0x38;
+
+#[test]
+fn exports_window_values_rules_slot_and_named_sensitivity() -> Result<()> {
+	let (_, game, report) = inspect_fixture(|_| {})?;
+	let result: AnalysisResult = game.into_analysis(&report)?;
+	assert_eq!(result.offsets[ENGINE][WIDTH], WIDTH_RVA);
+	assert_eq!(result.offsets[ENGINE][HEIGHT], HEIGHT_RVA);
+	assert_eq!(result.offsets[CLIENT][RULES], RULES_SLOT);
+	assert_eq!(result.offsets[CLIENT][SENSITIVITY], SENSITIVITY_SLOT);
+	assert_eq!(result.offsets[CLIENT][SENSITIVITY_VALUE], VALUE_FIELD);
+	Ok(())
+}
+
+#[test]
+fn wrong_runtime_types_do_not_hide_window_dimensions() -> Result<()> {
+	const RULES_TYPE_NAME: usize = 0x1638;
+	const CONVAR_NAME: usize = 0x16d4;
+	let result: Value = dump(|bytes| {
+		bytes[RULES_TYPE_NAME] = 0;
+		bytes[CONVAR_NAME] = 0;
+	})?;
+	let offsets: &Value = &result["offsets"];
+	assert!(offsets[CLIENT][RULES][UNAVAILABLE].is_string());
+	assert!(offsets[CLIENT][SENSITIVITY][UNAVAILABLE].is_string());
+	assert!(offsets[CLIENT][SENSITIVITY_VALUE][UNAVAILABLE].is_string());
+	assert_eq!(offsets[ENGINE][WIDTH]["found"], WIDTH_RVA);
+	Ok(())
+}
+
+#[test]
+fn ambiguous_window_getter_does_not_hide_client_data() -> Result<()> {
+	const GETTER: usize = 0x2024;
+	const SECOND_GETTER: usize = 0x2000;
+	const GETTER_SIZE: usize = 23;
+	let result: Value = dump(|bytes| bytes.copy_within(GETTER..GETTER + GETTER_SIZE, SECOND_GETTER))?;
+	let offsets: &Value = &result["offsets"];
+	assert!(offsets[ENGINE][WIDTH][UNAVAILABLE].is_string());
+	assert!(offsets[ENGINE][HEIGHT][UNAVAILABLE].is_string());
+	assert_eq!(offsets[CLIENT][RULES]["found"], RULES_SLOT);
+	Ok(())
+}

@@ -28,6 +28,17 @@ lookup:
  mov %rdx,0x28(%rsi)
  ret
 clock_warning: ret
+.org client+0xa0
+ lea rules_slot(%rip),%rax
+ mov 0x4c(%rbx),%esi
+ mov (%rax),%rdi
+ mov (%rdi),%rax
+ call *0xf8(%rax)
+.org client+0xd0
+ lea sensitivity_handle(%rip),%rax
+ movss %xmm0,0x124(%r12)
+ mov 0x10(%rax),%rax
+ mulss 0x38(%rax),%xmm0
 .org client+0x200
 input_object: .quad input_vtable
  .quad 0,type_info
@@ -51,6 +62,20 @@ button: .quad 2, jump
  .quad 0
 jump: .asciz "jump"
 
+.org client+0x600
+rules_slot: .quad rules
+rules: .quad rules_vtable
+ .quad 0,rules_info
+rules_vtable: .quad lookup
+rules_info: .quad 0,rules_name
+rules_name: .asciz "13C_CSGameRules"
+.org client+0x680
+sensitivity_handle: .quad 0,0,sensitivity
+sensitivity: .quad sensitivity_name
+ .org sensitivity+0x38
+ .float 1.5
+sensitivity_name: .asciz "sensitivity"
+
 .org 0x2000
 engine:
  mov %eax,%edx
@@ -58,6 +83,15 @@ engine:
  add $8,%r12
  mov %edx,build_number(%rip)
  lea patch_string(%rip),%rdi
+.org engine+0x24
+ mov window_width(%rip),%eax
+ mov %eax,(%r12)
+ mov window_height(%rip),%eax
+ mov %eax,(%rbx)
+ pop %rbx
+ pop %r12
+ pop %rbp
+ ret
 .org engine+0x40
 network_client_getter:
  mov 0x128(%rdi),%rax
@@ -85,6 +119,10 @@ tick_trace:
 .org engine+0x100
 build_number: .long 12345
 patch_string: .asciz "1.23.4.5"
+.org engine+0x140
+window_height: .long 720
+.org engine+0x158
+window_width: .long 1280
 .org engine+0x200
 service:
 .org service+0x50

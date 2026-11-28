@@ -17,6 +17,7 @@ mod engine;
 mod export;
 mod globals;
 mod schemas;
+mod sensitivity;
 pub use schemas::Scope;
 
 const CLIENT: &str = "libclient.so";
@@ -51,6 +52,8 @@ pub struct GameDump {
 	pub build_number: Option<u32>,
 	/// Network-client members are byte displacements from the object, not RVAs.
 	/// dwNetworkGameClient is the engine-relative RVA of its pointer slot.
+	/// dwSensitivity and dwGameRules are client pointer slots. dwSensitivity_sensitivity
+	/// is the float displacement in the pointed-to convar. Window dimensions address i32 values.
 	/// Other entries are RVAs relative to the named ELF. dwGlobalVars, dwEntityList, dwGameEntitySystem, dwInputSystem and dwButtonList are
 	/// pointer slots; dwPrediction, dwSoundSystem, dwGameTypes and dwSchemaSystem
 	/// are direct interface objects. dwBuildNumber addresses a u32. dwCSGOInput is the direct input object.
@@ -76,6 +79,15 @@ impl GameDump {
 				CLIENT,
 				BTreeMap::from([
 					("dwCSGOInput", slot(&scans, |s| s.input).into()),
+					("dwGameRules", slot(&scans, |s| s.game_rules).into()),
+					(
+						"dwSensitivity",
+						slot(&scans, |s| s.sensitivity.map(|(slot, _)| slot)).into(),
+					),
+					(
+						"dwSensitivity_sensitivity",
+						slot(&scans, |s| s.sensitivity.map(|(_, field)| field)).into(),
+					),
 					("dwGlobalVars", scans.and_then(|s| s.global_vars).into()),
 					("dwButtonList", head.into()),
 					("dwGameEntitySystem", entity.into()),
@@ -179,7 +191,7 @@ fn name(mem: &mut impl MemoryView, ptr: u64) -> Result<String> {
 	Ok(String::from_utf8(bytes[..end].to_vec())?)
 }
 
-fn unique(slots: BTreeSet<u64>) -> Option<u64> {
+fn unique<T: Ord + Copy>(slots: BTreeSet<T>) -> Option<T> {
 	if slots.len() == 1 { slots.first().copied() } else { None }
 }
 fn targets(bytes: &[u8], rva: u64, opcode: &[u8], tail: &[u8], out: &mut BTreeSet<u64>) {
