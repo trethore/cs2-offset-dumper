@@ -1,4 +1,5 @@
 //! Native x86-64 ELF discovery. Factory RVAs are not registered interface instance RVAs.
+pub mod game;
 mod registrations;
 use registrations::Image;
 pub use registrations::{InterfaceEntry, Registrations};
@@ -40,6 +41,7 @@ pub struct ElfModule {
 	/// Runtime address corresponding to file offset zero.
 	pub base: u64,
 	pub executable_segments: Vec<ExecutableSegment>,
+	pub data_segments: Vec<Range<u64>>,
 	pub create_interface_rva: Option<u64>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub registrations: Option<Registrations>,
@@ -170,20 +172,20 @@ fn inspect_file(mem: &mut impl MemoryView, root: &Path, path: &Path, map: &Memor
 				&& symbol.name_bytes() == Ok(b"CreateInterface")
 		})
 		.and_then(|symbol| symbol.address().checked_sub(origin));
+	let data_segments: Vec<Range<u64>> = elf
+		.segments()
+		.filter(|seg| is_data_segment(seg.flags()))
+		.filter_map(|seg| {
+			let start: u64 = seg.address().checked_sub(origin)?;
+			Some(start..start.checked_add(seg.size())?)
+		})
+		.collect();
 	let registrations: Option<Registrations> = create_interface_rva.map(|rva| {
-		let data: Vec<Range<u64>> = elf
-			.segments()
-			.filter(|seg| is_data_segment(seg.flags()))
-			.filter_map(|seg| {
-				let start: u64 = seg.address().checked_sub(origin)?;
-				Some(start..start.checked_add(seg.size())?)
-			})
-			.collect();
 		registrations::inspect(
 			mem,
 			&Image {
 				base: map.address.0,
-				data,
+				data: &data_segments,
 				code: &executable_segments,
 			},
 			rva,
@@ -193,6 +195,7 @@ fn inspect_file(mem: &mut impl MemoryView, root: &Path, path: &Path, map: &Memor
 		name: name.to_owned(),
 		base: map.address.0,
 		executable_segments,
+		data_segments,
 		create_interface_rva,
 		registrations,
 	})

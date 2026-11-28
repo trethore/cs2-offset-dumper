@@ -129,11 +129,12 @@ fn native_cli_writes_inventory_not_windows_dumps() -> Result<()> {
 		.arg("--process-name")
 		.arg(name)
 		.arg("--no-log-file")
-		.arg("--output")
-		.arg(dir.path())
+		.current_dir(dir.path())
 		.output()?;
 	assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-	let report: Value = serde_json::from_slice(&fs::read(dir.path().join("linux_modules.json"))?)?;
+	let generated: PathBuf = dir.path().join("output");
+	assert!(generated.join("linux_game.json").is_file());
+	let report: Value = serde_json::from_slice(&fs::read(generated.join("linux_modules.json"))?)?;
 	assert!(
 		report["modules"]
 			.as_array()
@@ -141,8 +142,8 @@ fn native_cli_writes_inventory_not_windows_dumps() -> Result<()> {
 			.iter()
 			.any(|module| module["name"] == "dumper")
 	);
-	assert!(!dir.path().join("offsets.json").exists());
-	assert!(String::from_utf8(output.stdout)?.contains("not yet supported"));
+	assert!(!generated.join("offsets.json").exists());
+	assert!(String::from_utf8(output.stdout)?.contains("linux_game.json"));
 	Ok(())
 }
 

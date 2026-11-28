@@ -18,7 +18,7 @@ pub(super) struct Args {
 	#[arg(short = 'a', long)]
 	pub(super) connector_args: Option<String>,
 
-	/// Windows dump formats. Native Linux discovery writes linux_modules.json.
+	/// Windows dump formats. Native Linux writes linux_modules.json and linux_game.json.
 	#[arg(
         short,
         long,
@@ -31,8 +31,8 @@ pub(super) struct Args {
 	#[arg(short, long, default_value_t = 4)]
 	pub(super) indent_size: usize,
 
-	/// The output directory to write the generated files to.
-	#[arg(short, long, default_value = "../../output")]
+	/// Directory for generated files, relative to the current working directory unless absolute.
+	#[arg(short, long, default_value = "output")]
 	pub(super) output: PathBuf,
 
 	/// Process name (default: cs2 on native Linux, cs2.exe for Windows targets).

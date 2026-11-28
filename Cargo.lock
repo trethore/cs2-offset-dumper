@@ -570,6 +570,7 @@ dependencies = [
  "clap",
  "heck",
  "log",
+ "memchr",
  "memflow",
  "memflow-native",
  "object",

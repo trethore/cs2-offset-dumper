@@ -89,8 +89,10 @@ fn main() -> Result<()> {
 	if native_linux {
 		let report: analysis::linux::ModuleReport = analysis::linux::inspect(&mut process)?;
 		report.write(&args.output)?;
+		let game: analysis::linux::game::GameDump = analysis::linux::game::GameDump::inspect(&mut process, &report);
+		game.write(&args.output)?;
 		println!(
-			"Wrote {} ELF modules to {} ({} skipped). Registration results are included for recognized factories. Linux buttons, offsets and schemas are not yet supported.",
+			"Wrote {} ELF modules to {} ({} skipped). Button, supported offset and schema results (including unavailable readers) are in linux_game.json.",
 			report.modules.len(),
 			args.output.join("linux_modules.json").display(),
 			report.skipped.len()

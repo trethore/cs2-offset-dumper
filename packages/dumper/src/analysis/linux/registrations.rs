@@ -36,7 +36,7 @@ pub struct InterfaceEntry {
 
 pub(super) struct Image<'a> {
 	pub base: u64,
-	pub data: Vec<Range<u64>>,
+	pub data: &'a [Range<u64>],
 	pub code: &'a [ExecutableSegment],
 }
 

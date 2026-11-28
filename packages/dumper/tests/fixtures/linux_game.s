@@ -1,0 +1,120 @@
+# Linked at zero and read through an in-memory MemoryView; never executed.
+.text
+.globl _start
+_start:
+.org 0x1000
+client:
+ mov buttons(%rip), %rax
+ ret
+ .fill 8,1,0xcc
+ mov 0x88(%rdi),%rax
+ ret
+lookup:
+ mov entities(%rip),%rax
+ sar $9,%r15d
+ movslq %r15d,%r15
+ mov 0x10(%rax,%r15,8),%rax
+
+ lea input_object(%rip),%rax
+ ret
+.org client+0x200
+input_object: .quad input_vtable
+ .quad 0,type_info
+input_vtable: .quad lookup
+type_info: .quad 0,type_name_input
+type_name_input: .asciz "10CCSGOInput"
+.org client+0x400
+buttons: .quad button
+entities: .quad entity_system
+.org client+0x480
+button: .quad 2, jump
+ .org button+0x30
+ .long 0
+ .org button+0x88
+ .quad 0
+jump: .asciz "jump"
+
+.org 0x2000
+engine:
+.org engine+0x200
+service:
+.org service+0x50
+ .quad entity_system
+entity_system: .quad 0
+
+.org 0x3000
+schema:
+.org schema+0x200
+system:
+.org system+0x1f0
+ .long 1,0
+ .quad scopes
+scopes: .quad scope
+
+.org 0x4000
+scope:
+ .quad 0
+ .asciz "libfixture.so"
+ .org scope+0x108
+ .quad global
+ .org scope+0x560
+class_hash:
+ .long 32,256,2,1
+ .org class_hash+0xa0
+ .quad class_node
+ .org scope+0x4dd0
+enum_hash:
+ .long 32,256,2,1
+ .org enum_hash+0xa0
+ .quad enum_node
+ .org scope+0x9700
+class_node: .quad 0,0,class_info
+enum_node: .quad 0,0,enum_info
+class_info:
+ .quad class_info,class_name,module_name,0
+ .long 64
+ .short 1,1
+ .org class_info+0x30
+ .quad field,parent_link,0,metadata
+field: .quad field_name,field_type
+ .long 24,0
+ .quad 0
+parent_link: .quad 0,parent_info
+parent_info: .quad parent_info,parent_name
+field_type: .quad 0,type_name
+metadata: .quad metadata_name,0
+enum_info:
+ .quad enum_info,enum_name,module_name
+ .byte 4,4,0,0
+ .short 1,0
+ .quad enum_members
+enum_members: .quad member_name,-1,0,0
+class_name: .asciz "FixturePlayer"
+module_name: .asciz "fixture"
+parent_name: .asciz "Entity"
+field_name: .asciz "score"
+type_name: .asciz "int32"
+metadata_name: .asciz "MNotSaved"
+enum_name: .asciz "State"
+member_name: .asciz "Invalid"
+
+.org 0xe000
+global:
+ .quad 0
+ .asciz "!GlobalTypes"
+ .org global+0x560
+ .long 32
+ .org global+0x4dd0
+ .long 32
+ .org global+0x9700
+ .byte 0
+
+.org 0x18000
+input_system:
+ lea dispatch_slot(%rip),%rax
+ mov %edx,%esi
+ mov (%rax),%rdi
+ mov (%rdi),%rax
+ ret
+.org input_system+0x400
+dispatch_slot: .quad input_system+0x200
