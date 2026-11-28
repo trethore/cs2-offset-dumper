@@ -1,12 +1,16 @@
 //! Native x86-64 ELF discovery. Factory RVAs are not registered interface instance RVAs.
+mod registrations;
+use registrations::Image;
+pub use registrations::{InterfaceEntry, Registrations};
 use std::collections::HashSet;
 use std::fs::{self, File};
+use std::ops::Range;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use memflow::prelude::v1::{MemoryView, PartialResultExt, Process};
-use object::elf::{ELFMAG, PF_X};
+use object::elf::{ELFMAG, PF_R, PF_X};
 use object::read::{ReadCache, elf::ElfFile64};
 use object::{
 	Architecture, LittleEndian, Object, ObjectSection, ObjectSegment, ObjectSymbol, SegmentFlags, SymbolKind,
@@ -37,6 +41,8 @@ pub struct ElfModule {
 	pub base: u64,
 	pub executable_segments: Vec<ExecutableSegment>,
 	pub create_interface_rva: Option<u64>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub registrations: Option<Registrations>,
 }
 
 #[derive(Serialize)]
@@ -164,11 +170,31 @@ fn inspect_file(mem: &mut impl MemoryView, root: &Path, path: &Path, map: &Memor
 				&& symbol.name_bytes() == Ok(b"CreateInterface")
 		})
 		.and_then(|symbol| symbol.address().checked_sub(origin));
+	let registrations: Option<Registrations> = create_interface_rva.map(|rva| {
+		let data: Vec<Range<u64>> = elf
+			.segments()
+			.filter(|seg| is_data_segment(seg.flags()))
+			.filter_map(|seg| {
+				let start: u64 = seg.address().checked_sub(origin)?;
+				Some(start..start.checked_add(seg.size())?)
+			})
+			.collect();
+		registrations::inspect(
+			mem,
+			&Image {
+				base: map.address.0,
+				data,
+				code: &executable_segments,
+			},
+			rva,
+		)
+	});
 	Ok(ElfModule {
 		name: name.to_owned(),
 		base: map.address.0,
 		executable_segments,
 		create_interface_rva,
+		registrations,
 	})
 }
 
@@ -186,4 +212,11 @@ fn verify_build_id<'a>(mem: &mut impl MemoryView, elf: &NativeElf<'a>, base: u64
 	let actual: Vec<u8> = mem.read_raw(address.into(), note.size() as usize).data()?;
 	ensure!(actual == note.data()?, "on-disk build ID differs from mapped ELF");
 	Ok(())
+}
+
+fn is_data_segment(flags: SegmentFlags) -> bool {
+	match flags {
+		SegmentFlags::Elf { p_flags, .. } => p_flags.contains(PF_R) && !p_flags.contains(PF_X),
+		_ => false,
+	}
 }

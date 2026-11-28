@@ -7,12 +7,13 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio, id};
 
 use anyhow::{Context, Result};
-use dumper::analysis::linux::{ElfModule, ModuleReport, inspect};
+use dumper::analysis::linux::{ElfModule, ModuleReport, Registrations, inspect};
 use memflow::prelude::v1::*;
 use serde_json::Value;
 use tempfile::TempDir;
 
 const FACTORY_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/elf_factory.c");
+const REGISTRY_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/elf_registrations.S");
 const TARGET_NAME: &str = "elf-target";
 const LIBRARY_NAME: &str = "libfixture.so";
 
@@ -22,7 +23,14 @@ fn compile(command: &mut Command) -> Result<()> {
 	Ok(())
 }
 
-fn inspect_target(link_mode: &str, shared_factory: bool) -> Result<()> {
+#[derive(Clone, Copy, PartialEq)]
+enum Factory {
+	Unknown,
+	Registry,
+	Cycle,
+}
+
+fn inspect_target(link_mode: &str, factory: Factory) -> Result<()> {
 	let dir: TempDir = TempDir::new()?;
 	let target: PathBuf = dir.path().join(TARGET_NAME);
 	let mut cc: Command = Command::new("cc");
@@ -34,10 +42,14 @@ fn inspect_target(link_mode: &str, shared_factory: bool) -> Result<()> {
 	])
 	.arg("-o")
 	.arg(&target);
-	let module_name: &str = if shared_factory {
+	let module_name: &str = if factory != Factory::Unknown {
+		let mut library: Command = Command::new("cc");
+		if factory == Factory::Cycle {
+			library.arg("-DCYCLIC_LIST");
+		}
 		compile(
-			Command::new("cc")
-				.args(["-shared", "-fPIC", FACTORY_SOURCE, "-o"])
+			library
+				.args(["-shared", "-fPIC", REGISTRY_SOURCE, "-o"])
 				.arg(dir.path().join(LIBRARY_NAME)),
 		)?;
 		cc.arg("-L").arg(dir.path()).args(["-lfixture", "-Wl,-rpath,$ORIGIN"]);
@@ -51,13 +63,13 @@ fn inspect_target(link_mode: &str, shared_factory: bool) -> Result<()> {
 		.stdin(Stdio::piped())
 		.stdout(Stdio::piped())
 		.spawn()?;
-	let result: Result<()> = check_factory(&mut child, module_name);
+	let result: Result<()> = check_factory(&mut child, module_name, factory);
 	drop(child.stdin.take());
 	child.wait()?;
 	result
 }
 
-fn check_factory(child: &mut Child, module_name: &str) -> Result<()> {
+fn check_factory(child: &mut Child, module_name: &str, factory: Factory) -> Result<()> {
 	let mut line: String = String::new();
 	BufReader::new(child.stdout.as_mut().context("missing fixture stdout")?).read_line(&mut line)?;
 	const HEX: u32 = 16;
@@ -78,17 +90,33 @@ fn check_factory(child: &mut Child, module_name: &str) -> Result<()> {
 			.iter()
 			.any(|seg| (seg.rva..seg.rva + seg.size).contains(&rva))
 	);
+	match module.registrations.as_ref().context("missing registration status")? {
+		Registrations::Read { entries } => {
+			assert!(factory == Factory::Registry);
+			assert_eq!(
+				entries.iter().map(|e| e.name.as_str()).collect::<Vec<&str>>(),
+				["Example001", "Other002"]
+			);
+			assert!(entries[0].instance_rva.is_some());
+			assert!(entries[1].instance_rva.is_none());
+		}
+		Registrations::Unavailable { reason } => match factory {
+			Factory::Cycle => assert_eq!(reason, "cyclic registration list"),
+			Factory::Unknown => assert!(!reason.is_empty()),
+			Factory::Registry => anyhow::bail!("unexpected registration failure: {reason}"),
+		},
+	}
 	Ok(())
 }
 
 #[test]
 fn factory_rva_matches_runtime_address_in_pie() -> Result<()> {
-	inspect_target("-pie", false)
+	inspect_target("-pie", Factory::Unknown)
 }
 
 #[test]
 fn factory_rva_matches_runtime_address_in_fixed_executable() -> Result<()> {
-	inspect_target("-no-pie", false)
+	inspect_target("-no-pie", Factory::Unknown)
 }
 
 #[test]
@@ -120,5 +148,10 @@ fn native_cli_writes_inventory_not_windows_dumps() -> Result<()> {
 
 #[test]
 fn factory_rva_matches_runtime_address_in_shared_library() -> Result<()> {
-	inspect_target("-pie", true)
+	inspect_target("-pie", Factory::Registry)
+}
+
+#[test]
+fn rejects_cyclic_registration_list() -> Result<()> {
+	inspect_target("-pie", Factory::Cycle)
 }

@@ -90,7 +90,7 @@ fn main() -> Result<()> {
 		let report: analysis::linux::ModuleReport = analysis::linux::inspect(&mut process)?;
 		report.write(&args.output)?;
 		println!(
-			"Wrote {} ELF modules to {} ({} skipped). Linux buttons, interface instances, offsets and schemas are not yet supported.",
+			"Wrote {} ELF modules to {} ({} skipped). Registration results are included for recognized factories. Linux buttons, offsets and schemas are not yet supported.",
 			report.modules.len(),
 			args.output.join("linux_modules.json").display(),
 			report.skipped.len()
