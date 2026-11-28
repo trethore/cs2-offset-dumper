@@ -1,10 +1,9 @@
 use std::collections::BTreeSet;
 
 use anyhow::{Context, Result, ensure};
-use memchr::memmem;
 use memflow::prelude::v1::{MemoryView, PartialResultExt};
 
-use super::{ButtonMap, ElfModule, at, data_address, get, name};
+use super::{ButtonMap, ElfModule, MAX_CODE, at, data_address, get, name, targets, unique};
 
 // mov rax,[rip+disp32] followed by either the button head/next getters,
 // or the entity lookup's 512-entry chunk selection.
@@ -13,7 +12,6 @@ const LEA: &[u8] = b"\x48\x8d\x05";
 const INPUT_DISPATCH: &[u8] = b"\x89\xd6\x48\x8b\x38\x48\x8b\x07";
 const BUTTON_GETTER: &[u8] = b"\xc3\xcc\xcc\xcc\xcc\xcc\xcc\xcc\xcc\x48\x8b\x87\x88\x00\x00\x00\xc3";
 const ENTITY_LOOKUP: &[u8] = b"\x41\xc1\xff\x09\x4d\x63\xff\x4a\x8b\x44\xf8\x10";
-const MAX_CODE: u64 = 0x1000_0000;
 const BUTTON_NAME: u64 = 8;
 const BUTTON_STATE: u64 = 0x30;
 const NEXT_BUTTON: u64 = 0x88;
@@ -45,24 +43,6 @@ pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Slot
 		entity: unique(entity),
 		input: unique(getters),
 	})
-}
-fn unique(slots: BTreeSet<u64>) -> Option<u64> {
-	if slots.len() == 1 { slots.first().copied() } else { None }
-}
-fn targets(bytes: &[u8], rva: u64, opcode: &[u8], tail: &[u8], out: &mut BTreeSet<u64>) {
-	for end in memmem::find_iter(bytes, tail) {
-		if let Some(target) = rip_target(bytes, rva, end, opcode) {
-			out.insert(target);
-		}
-	}
-}
-fn rip_target(bytes: &[u8], rva: u64, end: usize, opcode: &[u8]) -> Option<u64> {
-	let disp: usize = end.checked_sub(size_of::<i32>())?;
-	if !bytes[..disp].ends_with(opcode) {
-		return None;
-	}
-	let offset: i32 = i32::from_le_bytes(bytes[disp..end].try_into().ok()?);
-	rva.checked_add(end as u64)?.checked_add_signed(i64::from(offset))
 }
 pub(super) fn buttons(mem: &mut impl MemoryView, module: &ElfModule, slot: u64) -> Result<ButtonMap> {
 	let mut ptr: u64 = get(mem, data_address(module, slot, size_of::<u64>())?, 0)?;

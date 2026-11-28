@@ -96,6 +96,7 @@ fn reads_native_game_data() -> Result<()> {
 		result["offsets"]["libinputsystem.so"]["dwInputSystem"]["found"],
 		BUTTON_SLOT
 	);
+	assert_eq!(result["offsets"]["libengine2.so"]["dwBuildNumber"]["found"], DATA_START);
 	let scopes: &Value = &result["schemas"]["found"];
 	assert!(scopes["!GlobalTypes"]["found"]["classes"].is_object());
 	let scope: &Value = &scopes["libfixture.so"]["found"];
@@ -141,5 +142,22 @@ fn ambiguous_button_getters_do_not_select_the_first_match() -> Result<()> {
 			.contains("ambiguous")
 	);
 	assert_eq!(offsets[ENTITY_SYSTEM]["found"], ENTITY_SLOT);
+	Ok(())
+}
+
+#[test]
+fn ambiguous_engine_build_number_is_unavailable() -> Result<()> {
+	let result: Value = dump(|bytes| {
+		const STORE_AND_LEA_LEN: usize = 21;
+		const SECOND_STORE: usize = 32;
+		let start: usize = ENGINE_BASE as usize;
+		bytes.copy_within(start..start + STORE_AND_LEA_LEN, start + SECOND_STORE);
+	})?;
+	assert!(
+		result["offsets"]["libengine2.so"]["dwBuildNumber"][UNAVAILABLE]
+			.as_str()
+			.context("expected rejection")?
+			.contains("ambiguous")
+	);
 	Ok(())
 }

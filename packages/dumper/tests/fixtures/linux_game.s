@@ -36,6 +36,14 @@ jump: .asciz "jump"
 
 .org 0x2000
 engine:
+ mov %eax,%edx
+ mov %r14,%rsi
+ add $8,%r12
+ mov %edx,build_number(%rip)
+ lea patch_string(%rip),%rdi
+.org engine+0x100
+build_number: .long 12345
+patch_string: .asciz "1.23.4.5"
 .org engine+0x200
 service:
 .org service+0x50

@@ -1,6 +1,6 @@
 //! Read-only analysis of the native x86-64 game ABI. Missing signatures and
 //! unrecognized layouts are reported independently rather than guessed.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -8,6 +8,7 @@ use std::path::Path;
 use super::{ElfModule, ModuleReport, Registrations};
 use crate::analysis::ButtonMap;
 use anyhow::{Context, Result, ensure};
+use memchr::memmem;
 use memflow::prelude::v1::{MemoryView, PartialResultExt, Pod};
 use serde::Serialize;
 
@@ -23,6 +24,7 @@ const SOUND: &str = "libsoundsystem.so";
 const MATCHMAKING: &str = "libmatchmaking.so";
 pub type GameOffsets = BTreeMap<&'static str, BTreeMap<&'static str, Finding<u64>>>;
 pub type Scopes = BTreeMap<String, Finding<Scope>>;
+const MAX_CODE: u64 = 0x1000_0000;
 const NAME_BYTES: usize = 256;
 
 #[derive(Debug, Serialize)]
@@ -45,7 +47,7 @@ pub struct GameDump {
 	pub buttons: Finding<ButtonMap>,
 	/// RVAs relative to the named ELF. dwGameEntitySystem, dwInputSystem and dwButtonList are
 	/// pointer slots; dwPrediction, dwSoundSystem, dwGameTypes and dwSchemaSystem
-	/// are direct interface objects. dwCSGOInput is the direct input object.
+	/// are direct interface objects. dwBuildNumber addresses a u32. dwCSGOInput is the direct input object.
 	pub offsets: GameOffsets,
 	pub schemas: Finding<Scopes>,
 }
@@ -61,6 +63,7 @@ impl GameDump {
 		let schemas: Finding<Scopes> = schemas::read(mem, &schema, report).into();
 		let input_slot: Result<u64> = module(report, INPUT)
 			.and_then(|m| client::input_slot(mem, m, instance(report, INPUT, "InputSystemVersion001")?));
+		let build: Result<u64> = module(report, ENGINE).and_then(|m| build_number(mem, m));
 		let mut offsets: GameOffsets = BTreeMap::from([
 			(
 				CLIENT,
@@ -70,6 +73,7 @@ impl GameDump {
 					("dwGameEntitySystem", entity.into()),
 				]),
 			),
+			(ENGINE, BTreeMap::from([("dwBuildNumber", build.into())])),
 			(INPUT, BTreeMap::from([("dwInputSystem", input_slot.into())])),
 			(SCHEMA, BTreeMap::from([("dwSchemaSystem", schema.into())])),
 		]);
@@ -164,4 +168,43 @@ fn name(mem: &mut impl MemoryView, ptr: u64) -> Result<String> {
 	let end: usize = bytes.iter().position(|&b| b == 0).context("unterminated name")?;
 	ensure!(end != 0, "empty name");
 	Ok(String::from_utf8(bytes[..end].to_vec())?)
+}
+
+fn unique(slots: BTreeSet<u64>) -> Option<u64> {
+	if slots.len() == 1 { slots.first().copied() } else { None }
+}
+fn targets(bytes: &[u8], rva: u64, opcode: &[u8], tail: &[u8], out: &mut BTreeSet<u64>) {
+	for end in memmem::find_iter(bytes, tail) {
+		if let Some(target) = rip_target(bytes, rva, end, opcode) {
+			out.insert(target);
+		}
+	}
+}
+fn rip_target(bytes: &[u8], rva: u64, end: usize, opcode: &[u8]) -> Option<u64> {
+	let disp: usize = end.checked_sub(size_of::<i32>())?;
+	if !bytes[..disp].ends_with(opcode) {
+		return None;
+	}
+	let offset: i32 = i32::from_le_bytes(bytes[disp..end].try_into().ok()?);
+	rva.checked_add(end as u64)?.checked_add_signed(i64::from(offset))
+}
+
+fn build_number(mem: &mut impl MemoryView, module: &ElfModule) -> Result<u64> {
+	// The PatchVersion parser removes dots, converts the digits, and stores
+	// the u32 before copying the original string. ClientVersion is separate.
+	const STORE: &[u8] = b"\x89\xc2\x4c\x89\xf6\x49\x83\xc4\x08\x89\x15";
+	const COPY: &[u8] = b"\x48\x8d\x3d";
+	let mut slots: BTreeSet<u64> = BTreeSet::new();
+	for seg in &module.executable_segments {
+		ensure!(seg.size <= MAX_CODE, "engine code segment too large");
+		let bytes: Vec<u8> = mem
+			.read_raw(at(module.base, seg.rva)?.into(), usize::try_from(seg.size)?)
+			.data()?;
+		targets(&bytes, seg.rva, STORE, COPY, &mut slots);
+	}
+	slots.retain(|rva| data_address(module, *rva, size_of::<u32>()).is_ok());
+	let rva: u64 = unique(slots).context("missing or ambiguous engine build-number signature")?;
+	let value: u32 = get(mem, at(module.base, rva)?, 0)?;
+	ensure!(value != 0, "engine build number is not initialized");
+	Ok(rva)
 }
