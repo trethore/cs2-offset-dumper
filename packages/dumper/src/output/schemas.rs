@@ -1,5 +1,5 @@
 use super::{Formatter, Language, slugify, zig_ident};
-use crate::analysis::{Class, ClassMetadata, Enum, SchemaMap};
+use crate::analysis::shared::model::{Class, ClassMetadata, Enum, SchemaMap};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::{self, Write};

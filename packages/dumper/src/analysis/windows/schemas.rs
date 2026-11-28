@@ -1,4 +1,4 @@
-use super::super::{Class, ClassField, ClassMetadata, Enum, EnumMember, SchemaMap, TypeScope};
+use crate::analysis::shared::model::{Class, ClassField, ClassMetadata, Enum, EnumMember, SchemaMap, TypeScope};
 
 use std::ffi::CStr;
 

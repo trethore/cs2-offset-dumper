@@ -1,4 +1,4 @@
-use super::{AnalysisResult, ButtonMap, InterfaceMap, OffsetMap, SchemaMap};
+use crate::analysis::shared::model::{AnalysisResult, ButtonMap, InterfaceMap, OffsetMap, SchemaMap};
 pub use buttons::buttons;
 pub use interfaces::interfaces;
 pub use offsets::offsets;

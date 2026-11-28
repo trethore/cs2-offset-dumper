@@ -7,7 +7,7 @@ use memchr::memmem;
 use memflow::prelude::v1::{MemoryView, PartialResultExt};
 use std::collections::{BTreeMap, BTreeSet};
 
-type EngineOffsets = BTreeMap<&'static str, Finding<u64>>;
+use super::offsets::ModuleOffsets;
 const WIDTH: &str = "dwWindowWidth";
 const HEIGHT: &str = "dwWindowHeight";
 const BUILD: &str = "dwBuildNumber";
@@ -221,8 +221,8 @@ fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Candidates> {
 	Ok(candidates)
 }
 
-pub(super) fn offsets(mem: &mut impl MemoryView, report: &ModuleReport) -> (EngineOffsets, Option<u32>) {
-	let mut offsets: EngineOffsets = BTreeMap::from([("dwNetworkGameClient", client_slot(mem, report).into())]);
+pub(super) fn offsets(mem: &mut impl MemoryView, report: &ModuleReport) -> (ModuleOffsets, Option<u32>) {
+	let mut offsets: ModuleOffsets = BTreeMap::from([("dwNetworkGameClient", client_slot(mem, report).into())]);
 	let scan_result: Result<(&ElfModule, Candidates)> =
 		module(report, ENGINE).and_then(|engine| Ok((engine, scan(mem, engine)?)));
 	let (engine, mut candidates) = match scan_result {

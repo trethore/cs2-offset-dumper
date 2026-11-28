@@ -1,5 +1,5 @@
 use super::{ElfModule, Finding, ModuleReport, SCHEMA, at, data_address, get, module, name};
-use crate::analysis::{ClassField, ClassMetadata, EnumMember};
+use crate::analysis::shared::model::{ClassField, ClassMetadata, EnumMember};
 use anyhow::{Context, Result, ensure};
 use memflow::prelude::v1::MemoryView;
 use serde::Serialize;

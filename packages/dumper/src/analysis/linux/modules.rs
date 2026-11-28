@@ -1,8 +1,5 @@
 //! Native x86-64 ELF discovery. Factory RVAs are not registered interface instance RVAs.
-pub mod game;
-mod registrations;
-use registrations::Image;
-pub use registrations::{InterfaceEntry, Registrations};
+use super::interfaces::{self, Image, Registrations};
 use std::collections::HashSet;
 use std::fs::{self, File};
 use std::ops::Range;
@@ -181,7 +178,7 @@ fn inspect_file(mem: &mut impl MemoryView, root: &Path, path: &Path, map: &Memor
 		})
 		.collect();
 	let registrations: Option<Registrations> = create_interface_rva.map(|rva| {
-		registrations::inspect(
+		interfaces::inspect(
 			mem,
 			&Image {
 				base: map.address.0,

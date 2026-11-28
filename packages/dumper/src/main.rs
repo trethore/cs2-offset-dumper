@@ -1,5 +1,7 @@
-use dumper::analysis::AnalysisResult;
+use dumper::analysis::shared::model::AnalysisResult;
 use std::fs::File;
+#[cfg(target_os = "linux")]
+use std::path::Path;
 
 use std::str::FromStr;
 use std::time::Instant;
@@ -88,17 +90,7 @@ fn main() -> Result<()> {
 	let now: Instant = Instant::now();
 	#[cfg(target_os = "linux")]
 	let result: AnalysisResult = if native_linux {
-		let report: analysis::linux::ModuleReport = analysis::linux::inspect(&mut process)?;
-		report.write(&args.output)?;
-		let game: analysis::linux::game::GameDump = analysis::linux::game::GameDump::inspect(&mut process, &report);
-		game.write(&args.output)?;
-		println!(
-			"Wrote {} ELF modules to {} ({} skipped). Button, supported offset and schema results (including unavailable readers) are in linux_game.json.",
-			report.modules.len(),
-			args.output.join("linux_modules.json").display(),
-			report.skipped.len()
-		);
-		game.into_analysis(&report)?
+		dump_native_linux(&mut process, &args.output)?
 	} else {
 		analysis::windows::analyze_all(&mut process)?
 	};
@@ -111,4 +103,20 @@ fn main() -> Result<()> {
 	info!("analysis completed in {:.2?}", now.elapsed());
 
 	Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn dump_native_linux(process: &mut (impl Process + MemoryView), output_dir: &Path) -> Result<AnalysisResult> {
+	// Persist each diagnostic before running the next fallible stage.
+	let report: analysis::linux::ModuleReport = analysis::linux::inspect(process)?;
+	report.write(output_dir)?;
+	let game: analysis::linux::GameDump = analysis::linux::GameDump::inspect(process, &report);
+	game.write(output_dir)?;
+	println!(
+		"Wrote {} ELF modules to {} ({} skipped). Button, supported offset and schema results (including unavailable readers) are in linux_game.json.",
+		report.modules.len(),
+		output_dir.join("linux_modules.json").display(),
+		report.skipped.len()
+	);
+	game.into_analysis(&report)
 }

@@ -12,7 +12,7 @@ use serde_json::json;
 
 use formatter::Formatter;
 
-use crate::analysis::*;
+use crate::analysis::shared::model::*;
 
 use language::Language;
 mod formatter;

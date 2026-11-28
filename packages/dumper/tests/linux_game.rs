@@ -1,10 +1,8 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use anyhow::{Context, Result};
-use dumper::analysis::AnalysisResult;
-use dumper::analysis::linux::{
-	ElfModule, ExecutableSegment, InterfaceEntry, ModuleReport, Registrations, game::GameDump,
-};
+use dumper::analysis::linux::{ElfModule, ExecutableSegment, GameDump, InterfaceEntry, ModuleReport, Registrations};
+use dumper::analysis::shared::model::AnalysisResult;
 use memflow::mem::phys_mem::PhysicalMemoryView;
 use memflow::{connector::FileIoMemory, prelude::v1::*};
 use serde_json::Value;

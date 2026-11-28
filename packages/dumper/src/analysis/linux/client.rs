@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use anyhow::{Context, Result, ensure};
 use memflow::prelude::v1::{MemoryView, PartialResultExt};
 
-use super::{ButtonMap, ElfModule, MAX_CODE, at, data_address, get, globals, name, sensitivity, targets, unique};
+use super::{ElfModule, MAX_CODE, at, data_address, get, globals, sensitivity, targets, unique};
 
 // mov rax,[rip+disp32] followed by either the button head/next getters,
 // or the entity lookup's 512-entry chunk selection.
@@ -15,11 +15,6 @@ const ENTITY_LOOKUP: &[u8] = b"\x41\xc1\xff\x09\x4d\x63\xff\x4a\x8b\x44\xf8\x10"
 // Entity-list initialization: normalize the flag in r8b, publish the object
 // from rdi to the client slot, then tail-call the shared initializer.
 const ENTITY_LIST_STORE: &[u8] = b"\x45\x0f\xb6\xc0\x48\x89\x3d";
-const BUTTON_NAME: u64 = 8;
-const BUTTON_STATE: u64 = 0x30;
-const NEXT_BUTTON: u64 = 0x88;
-const MAX_BUTTONS: usize = 256;
-
 pub(super) struct Slots {
 	pub state: super::client_state::StateSlots,
 	pub buttons: Option<u64>,
@@ -93,27 +88,6 @@ pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule, prediction: Op
 		highest_index: unique(views.indices),
 	})
 }
-pub(super) fn buttons(mem: &mut impl MemoryView, module: &ElfModule, slot: u64) -> Result<ButtonMap> {
-	let mut ptr: u64 = get(mem, data_address(module, slot, size_of::<u64>())?, 0)?;
-	ensure!(ptr != 0, "button list not initialized");
-	let mut buttons: ButtonMap = ButtonMap::new();
-	while ptr != 0 {
-		ensure!(buttons.len() < MAX_BUTTONS, "button list too long");
-		let rva: u64 = ptr.checked_sub(module.base).context("button outside client")?;
-		data_address(module, rva, NEXT_BUTTON as usize + size_of::<u64>())?;
-		let mask: u64 = get(mem, ptr, 0)?;
-		ensure!(mask.is_power_of_two(), "invalid button mask");
-		let name_ptr: u64 = get(mem, ptr, BUTTON_NAME)?;
-		let key: String = name(mem, name_ptr)?;
-		ensure!(
-			buttons.insert(key, at(rva, BUTTON_STATE)?).is_none(),
-			"duplicate button or cyclic list"
-		);
-		ptr = get(mem, ptr, NEXT_BUTTON)?;
-	}
-	Ok(buttons)
-}
-
 fn is_csgo_input(mem: &mut impl MemoryView, module: &ElfModule, rva: u64) -> Result<bool> {
 	let vptr: u64 = get(mem, data_address(module, rva, size_of::<u64>())?, 0)?;
 	super::has_primary_type(mem, module, vptr, b"10CCSGOInput\0")

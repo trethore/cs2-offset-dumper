@@ -1,5 +1,5 @@
 use super::{CLIENT, Finding, GameDump, GameOffsets, ModuleReport, Registrations, Scope, Scopes};
-use crate::analysis::{AnalysisResult, ButtonMap, Class, Enum, InterfaceMap, OffsetMap, SchemaMap};
+use crate::analysis::shared::model::{AnalysisResult, ButtonMap, Class, Enum, InterfaceMap, OffsetMap, SchemaMap};
 use anyhow::Result;
 use std::collections::BTreeMap;
 

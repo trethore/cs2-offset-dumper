@@ -5,18 +5,23 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use super::{ElfModule, ModuleReport, Registrations};
-use crate::analysis::ButtonMap;
+use crate::analysis::shared::model::ButtonMap;
 use anyhow::{Context, Result, ensure};
+pub use interfaces::{InterfaceEntry, Registrations};
 use memchr::memmem;
 use memflow::prelude::v1::{MemoryView, PartialResultExt, Pod};
+pub use modules::{ElfModule, ExecutableSegment, ModuleReport, SkippedModule, inspect};
 use serde::Serialize;
 
+mod buttons;
 mod client;
 mod client_state;
 mod engine;
 mod export;
 mod globals;
+mod interfaces;
+mod modules;
+mod offsets;
 mod schemas;
 mod sensitivity;
 mod view;
@@ -28,7 +33,7 @@ const ENGINE: &str = "libengine2.so";
 const SCHEMA: &str = "libschemasystem.so";
 const SOUND: &str = "libsoundsystem.so";
 const MATCHMAKING: &str = "libmatchmaking.so";
-pub type GameOffsets = BTreeMap<&'static str, BTreeMap<&'static str, Finding<u64>>>;
+pub type GameOffsets = BTreeMap<&'static str, offsets::ModuleOffsets>;
 pub type Scopes = BTreeMap<String, Finding<Scope>>;
 const MAX_CODE: u64 = 0x1000_0000;
 const NAME_BYTES: usize = 256;
@@ -52,18 +57,7 @@ impl<T> From<Result<T>> for Finding<T> {
 pub struct GameDump {
 	pub buttons: Finding<ButtonMap>,
 	pub build_number: Option<u32>,
-	/// dwViewAngles and dwViewMatrix address inline client data. dwSoundSystem_engineViewData
-	/// and dwGameEntitySystem_highestEntityIndex are object-relative byte displacements.
-	/// Network-client members are byte displacements from the object, not RVAs.
-	/// dwNetworkGameClient is the engine-relative RVA of its pointer slot.
-	/// dwWeaponC4 is the RVA of the weapon vector's storage-pointer slot; dwPlantedC4 is the planted list's head slot.
-	/// dwLocalPlayerPawn is a slot within the prediction instance, expressed as a client RVA.
-	/// dwGlowManager and dwServerConfirmedReservation are pointer slots, as are
-	/// dwLocalPlayerController, dwViewRender, dwSensitivity and dwGameRules are client pointer slots. dwSensitivity_sensitivity
-	/// is the float displacement in the pointed-to convar. Window dimensions address i32 values.
-	/// Other entries are RVAs relative to the named ELF. dwGlobalVars, dwEntityList, dwGameEntitySystem, dwInputSystem and dwButtonList are
-	/// pointer slots; dwPrediction, dwSoundSystem, dwGameTypes and dwSchemaSystem
-	/// are direct interface objects. dwBuildNumber addresses a u32. dwCSGOInput is the direct input object.
+	/// Module-relative addresses and object-relative field displacements, grouped by module.
 	pub offsets: GameOffsets,
 	pub schemas: Finding<Scopes>,
 }
@@ -73,74 +67,11 @@ impl GameDump {
 		let client: Result<&ElfModule> = module(report, CLIENT);
 		let prediction: Option<u64> = instance(report, CLIENT, "Source2ClientPrediction001").ok();
 		let scans: Result<client::Slots> = client.and_then(|m| client::scan(mem, m, prediction));
-		let buttons: Result<ButtonMap> = button_list(mem, report, &scans);
-		let head: Result<u64> = slot(&scans, |s| s.buttons);
-		let entity: Result<u64> = slot(&scans, |s| s.entity).and_then(|rva| entity_slot(mem, report, rva));
-		let entity_list: Result<u64> = slot(&scans, |s| s.entity_list).and_then(|rva| entity_slot(mem, report, rva));
+		let buttons: Result<ButtonMap> = buttons::inspect(mem, report, &scans);
+		let client_offsets: offsets::ModuleOffsets = offsets::client_offsets(mem, report, scans);
 		let schema: Result<u64> = instance(report, SCHEMA, "SchemaSystem_001");
 		let schemas: Finding<Scopes> = schemas::read(mem, &schema, report).into();
-		let input_slot: Result<u64> = module(report, INPUT)
-			.and_then(|m| client::input_slot(mem, m, instance(report, INPUT, "InputSystemVersion001")?));
-		let (engine_offsets, build_number) = engine::offsets(mem, report);
-		let mut offsets: GameOffsets = BTreeMap::from([
-			(
-				CLIENT,
-				BTreeMap::from([
-					("dwViewAngles", slot(&scans, |s| s.angles).into()),
-					("dwViewMatrix", slot(&scans, |s| s.matrix).into()),
-					(
-						"dwGameEntitySystem_highestEntityIndex",
-						entity
-							.as_ref()
-							.ok()
-							.and_then(|_| slot(&scans, |s| s.highest_index).ok())
-							.context("missing verified entity system or index signature")
-							.into(),
-					),
-					("dwCSGOInput", slot(&scans, |s| s.input).into()),
-					("dwLocalPlayerController", slot(&scans, |s| s.controller).into()),
-					("dwViewRender", slot(&scans, |s| s.view_render).into()),
-					("dwGlowManager", slot(&scans, |s| s.state.glow).into()),
-					("dwLocalPlayerPawn", slot(&scans, |s| s.state.pawn).into()),
-					("dwPlantedC4", slot(&scans, |s| s.state.planted).into()),
-					("dwWeaponC4", slot(&scans, |s| s.state.weapon).into()),
-					(
-						"dwServerConfirmedReservation",
-						slot(&scans, |s| s.state.reservation).into(),
-					),
-					("dwGameRules", slot(&scans, |s| s.game_rules).into()),
-					(
-						"dwSensitivity",
-						slot(&scans, |s| s.sensitivity.map(|(slot, _)| slot)).into(),
-					),
-					(
-						"dwSensitivity_sensitivity",
-						slot(&scans, |s| s.sensitivity.map(|(_, field)| field)).into(),
-					),
-					("dwGlobalVars", scans.and_then(|s| s.global_vars).into()),
-					("dwButtonList", head.into()),
-					("dwGameEntitySystem", entity.into()),
-					("dwEntityList", entity_list.into()),
-				]),
-			),
-			(ENGINE, engine_offsets),
-			(INPUT, BTreeMap::from([("dwInputSystem", input_slot.into())])),
-			(SCHEMA, BTreeMap::from([("dwSchemaSystem", schema.into())])),
-		]);
-		offsets
-			.entry(SOUND)
-			.or_default()
-			.insert("dwSoundSystem_engineViewData", view::sound_field(mem, report).into());
-		for (module, key, interface) in [
-			(CLIENT, "dwPrediction", "Source2ClientPrediction001"),
-			(SOUND, "dwSoundSystem", "SoundSystem001"),
-			(MATCHMAKING, "dwGameTypes", "GameTypes001"),
-		] {
-			offsets
-				.entry(module)
-				.or_default()
-				.insert(key, instance(report, module, interface).into());
-		}
+		let (offsets, build_number) = offsets::collect(mem, report, client_offsets, schema);
 
 		Self {
 			buttons: buttons.into(),
@@ -158,28 +89,6 @@ impl GameDump {
 	}
 }
 
-fn slot(scans: &Result<client::Slots>, pick: impl FnOnce(&client::Slots) -> Option<u64>) -> Result<u64> {
-	pick(scans.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))?).context("missing or ambiguous client signature")
-}
-fn button_list(mem: &mut impl MemoryView, report: &ModuleReport, scans: &Result<client::Slots>) -> Result<ButtonMap> {
-	let module: &ElfModule = module(report, CLIENT)?;
-	client::buttons(mem, module, slot(scans, |s| s.buttons)?)
-}
-fn entity_slot(mem: &mut impl MemoryView, report: &ModuleReport, rva: u64) -> Result<u64> {
-	const ENTITY_MEMBER: u64 = 0x50;
-	let client: &ElfModule = module(report, CLIENT)?;
-	let engine: &ElfModule = module(report, ENGINE)?;
-	let service: u64 = instance(report, ENGINE, "GameResourceServiceClientV001")?;
-	let member: u64 = at(service, ENTITY_MEMBER)?;
-	let object: u64 = get(mem, data_address(engine, member, size_of::<u64>())?, 0)?;
-	let client_object: u64 = get(mem, data_address(client, rva, size_of::<u64>())?, 0)?;
-	ensure!(object != 0, "game entity system is not initialized");
-	ensure!(
-		object == client_object,
-		"client entity slot disagrees with engine resource service"
-	);
-	Ok(rva)
-}
 fn module<'a>(report: &'a ModuleReport, name: &str) -> Result<&'a ElfModule> {
 	report
 		.modules
