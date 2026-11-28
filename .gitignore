@@ -17,6 +17,4 @@ target/
 # Project specific
 output/**
 !output/.gitkeep
-cs2-dumper.log
-
 /cs2-dumper.log

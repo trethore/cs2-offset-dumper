@@ -30,7 +30,7 @@ task.quiet = true
 # Build
 build = { depends = ["build:packages", "build:lints"] }
 "build:packages" = { extends = "rust:build", dir = "." }
-"build:hello-world" = { run = "cargo build --locked --package hello-world" }
+"build:dumper" = { run = "cargo build --locked --package dumper" }
 
 # Check
 check = { run = [
