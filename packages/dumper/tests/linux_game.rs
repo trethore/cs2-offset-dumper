@@ -158,6 +158,8 @@ fn reads_native_game_data() -> Result<()> {
 	let scope: &Value = &scopes[FIXTURE]["found"];
 	let class: &Value = &scope["classes"][FIXTURE_PLAYER];
 	assert_eq!(class["parent"], "Entity");
+	assert_eq!(scope["classes"]["Entity"]["parent"], "Root");
+	assert_eq!(scope["classes"]["Root"]["parent"], Value::Null);
 	assert_eq!(class["fields"][0]["type_name"], "int32");
 	assert_eq!(class["fields"][0]["offset"], FIELD_OFFSET);
 	assert_eq!(class["metadata"][0], "MNotSaved");

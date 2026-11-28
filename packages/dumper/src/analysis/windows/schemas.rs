@@ -39,17 +39,21 @@ fn read_class_binding(mem: &mut impl MemoryView, binding_ptr: Pointer64<SchemaCl
 		bail!("invalid class name");
 	}
 
-	let parent_name: Option<String> = binding.base_classes.non_null().and_then(|ptr| {
-		let base_class: SchemaBaseClassInfoData = mem.read_ptr(ptr).data_part().ok()?;
-		let parent_class: SchemaBaseClass = mem.read_ptr(base_class.class).data_part().ok()?;
-
-		let parent_name: String = mem
-			.read_utf8_lossy(parent_class.name.address(), super::MAX_NAME_BYTES)
-			.data_part()
-			.ok()?;
-
-		(!parent_name.is_empty()).then_some(parent_name)
-	});
+	// The export has one parent slot; use the first direct base, not the
+	// separate datamap inheritance chain (which can omit schema classes).
+	let parent_name: Option<String> = if binding.base_class_count == 0 {
+		None
+	} else {
+		binding.base_classes.non_null().and_then(|ptr| {
+			let base_class: SchemaBaseClassInfoData = mem.read_ptr(ptr).data_part().ok()?;
+			let parent: SchemaClassInfoData = mem.read_ptr(base_class.class.non_null()?).data_part().ok()?;
+			let name: String = mem
+				.read_utf8_lossy(parent.name.address(), super::MAX_NAME_BYTES)
+				.data_part()
+				.ok()?;
+			(!name.is_empty()).then_some(name)
+		})
+	};
 
 	let fields: Vec<ClassField> = read_class_binding_fields(mem, &binding)?;
 	let metadata: Vec<ClassMetadata> = read_class_binding_metadata(mem, &binding)?;

@@ -73,7 +73,7 @@ scope:
  .org scope + 0x560
 class_hash:
  .zero 0xc
- .long 1,1
+ .long 3,1
  .org class_hash + 0x20
  .quad free_class
  .org class_hash + 0x70
@@ -85,22 +85,39 @@ enum_hash:
  .org enum_hash + 0x70
  .quad enum_node
  .org enum_hash + 0x1870
-class_node: .quad 0,0,class_binding
+class_node: .quad 0,parent_node,class_binding
+parent_node: .quad 0,root_node,parent
+root_node: .quad 0,0,root
 free_class: .quad 0,0,class_binding,0,0,0
 enum_node: .quad 0,0,enum_binding
 class_binding:
  .quad 0,class_name,0,module_name
  .long 0
  .short 1,3
+ .byte 8,1
  .org class_binding + 0x30
- .quad field,0,base_class,metadata,0,0,0,0,0
+ .quad field,base_class,datamap,metadata,0,0,0,0,0
 field:
  .quad field_name,field_type
  .long 24,0
  .quad 0
 field_type: .quad 0,type_name
-base_class: .quad 0,0,0,parent
-parent: .quad 0,0,parent_name
+base_class: .quad 0,parent
+parent:
+ .quad parent,parent_name,0,module_name
+ .long 32
+ .short 0,0
+ .byte 8,1
+ .org parent+0x38
+ .quad root_link
+ .org parent+0x70
+root_link: .quad 0,root
+root:
+ .quad root,root_name,0,module_name
+ .org root+0x70
+# The datamap chain omits Entity; it is not the schema inheritance chain.
+datamap: .quad 0,0,0,root_datamap
+root_datamap: .quad 0,0,root_name
 metadata:
  .quad callback_tag,callback_value
  .quad variable_tag,variable_value
@@ -124,6 +141,7 @@ iface_name: .asciz "Example001"
 button_name: .asciz "use"
 class_name: .asciz "Player"
 parent_name: .asciz "Entity"
+root_name: .asciz "Root"
 field_name: .asciz "score"
 type_name: .asciz "unsigned int"
 callback_tag: .asciz "MNetworkChangeCallback"

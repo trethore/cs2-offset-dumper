@@ -298,7 +298,7 @@ scope:
  .quad global
  .org scope+0x560
 class_hash:
- .long 32,256,2,1
+ .long 32,256,3,3
  .org class_hash+0xa0
  .quad class_node
  .org scope+0x4dd0
@@ -307,7 +307,9 @@ enum_hash:
  .org enum_hash+0xa0
  .quad enum_node
  .org scope+0x9700
-class_node: .quad 0,0,class_info
+class_node: .quad 0,parent_node,class_info
+parent_node: .quad 0,root_node,parent_info
+root_node: .quad 0,0,root_info
 enum_node: .quad 0,0,enum_info
 class_info:
  .quad class_info,class_name,module_name,0
@@ -319,7 +321,14 @@ field: .quad field_name,field_type
  .long 24,0
  .quad 0
 parent_link: .quad 0,parent_info
-parent_info: .quad parent_info,parent_name
+parent_info: .quad parent_info,parent_name,module_name,0
+ .org parent_info+0x38
+ .quad root_link
+ .org parent_info+0x50
+root_link: .quad 0,root_info
+root_info: .quad root_info,root_name,module_name,0
+ .org root_info+0x50
+root_name: .asciz "Root"
 field_type: .quad 0,type_name
 metadata: .quad metadata_name,0,callback_tag,callback_value,var_tag,var_value
 callback_value: .quad callback_name

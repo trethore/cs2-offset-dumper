@@ -87,6 +87,8 @@ fn analyzes_fixture_and_writes_each_format() -> Result<()> {
 	let schema: Value = serde_json::from_slice(&fs::read(dir.path().join("client_dll.json"))?)?;
 	let player: &Value = &schema[CLIENT]["classes"]["Player"];
 	assert_eq!(player["parent"], "Entity");
+	assert_eq!(schema[CLIENT]["classes"]["Entity"]["parent"], "Root");
+	assert_eq!(schema[CLIENT]["classes"]["Root"]["parent"], Value::Null);
 	const SCORE_OFFSET: i32 = 24;
 	assert_eq!(player["fields"]["score"], SCORE_OFFSET);
 	assert_eq!(player["metadata"][1]["type_name"], "unsignedint");
