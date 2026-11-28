@@ -13,6 +13,7 @@ use memflow::prelude::v1::{MemoryView, PartialResultExt, Pod};
 use serde::Serialize;
 
 mod client;
+mod engine;
 mod export;
 mod globals;
 mod schemas;
@@ -48,7 +49,9 @@ impl<T> From<Result<T>> for Finding<T> {
 pub struct GameDump {
 	pub buttons: Finding<ButtonMap>,
 	pub build_number: Option<u32>,
-	/// RVAs relative to the named ELF. dwGlobalVars, dwEntityList, dwGameEntitySystem, dwInputSystem and dwButtonList are
+	/// Network-client members are byte displacements from the object, not RVAs.
+	/// dwNetworkGameClient is the engine-relative RVA of its pointer slot.
+	/// Other entries are RVAs relative to the named ELF. dwGlobalVars, dwEntityList, dwGameEntitySystem, dwInputSystem and dwButtonList are
 	/// pointer slots; dwPrediction, dwSoundSystem, dwGameTypes and dwSchemaSystem
 	/// are direct interface objects. dwBuildNumber addresses a u32. dwCSGOInput is the direct input object.
 	pub offsets: GameOffsets,
@@ -67,8 +70,7 @@ impl GameDump {
 		let schemas: Finding<Scopes> = schemas::read(mem, &schema, report).into();
 		let input_slot: Result<u64> = module(report, INPUT)
 			.and_then(|m| client::input_slot(mem, m, instance(report, INPUT, "InputSystemVersion001")?));
-		let build: Result<(u64, u32)> = module(report, ENGINE).and_then(|m| build_number(mem, m));
-		let build_number: Option<u32> = build.as_ref().ok().map(|(_, value)| *value);
+		let (engine_offsets, build_number) = engine::offsets(mem, report);
 		let mut offsets: GameOffsets = BTreeMap::from([
 			(
 				CLIENT,
@@ -80,10 +82,7 @@ impl GameDump {
 					("dwEntityList", entity_list.into()),
 				]),
 			),
-			(
-				ENGINE,
-				BTreeMap::from([("dwBuildNumber", build.map(|(rva, _)| rva).into())]),
-			),
+			(ENGINE, engine_offsets),
 			(INPUT, BTreeMap::from([("dwInputSystem", input_slot.into())])),
 			(SCHEMA, BTreeMap::from([("dwSchemaSystem", schema.into())])),
 		]);
@@ -199,22 +198,26 @@ fn rip_target(bytes: &[u8], rva: u64, end: usize, opcode: &[u8]) -> Option<u64> 
 	rva.checked_add(end as u64)?.checked_add_signed(i64::from(offset))
 }
 
-fn build_number(mem: &mut impl MemoryView, module: &ElfModule) -> Result<(u64, u32)> {
-	// The PatchVersion parser removes dots, converts the digits, and stores
-	// the u32 before copying the original string. ClientVersion is separate.
-	const STORE: &[u8] = b"\x89\xc2\x4c\x89\xf6\x49\x83\xc4\x08\x89\x15";
-	const COPY: &[u8] = b"\x48\x8d\x3d";
-	let mut slots: BTreeSet<u64> = BTreeSet::new();
-	for seg in &module.executable_segments {
-		ensure!(seg.size <= MAX_CODE, "engine code segment too large");
-		let bytes: Vec<u8> = mem
-			.read_raw(at(module.base, seg.rva)?.into(), usize::try_from(seg.size)?)
-			.data()?;
-		targets(&bytes, seg.rva, STORE, COPY, &mut slots);
+// Under the Itanium C++ ABI the two words before a primary vtable address
+// point are the offset-to-top and type_info pointer, respectively.
+fn has_primary_type(mem: &mut impl MemoryView, module: &ElfModule, vptr: u64, type_name: &[u8]) -> Result<bool> {
+	const PTR: u64 = size_of::<u64>() as u64;
+	const VTABLE_HEADER: u64 = 0x10;
+	let vtable: u64 = vptr
+		.checked_sub(module.base)
+		.and_then(|o| o.checked_sub(VTABLE_HEADER))
+		.context("not a module vtable")?;
+	let header: u64 = data_address(module, vtable, VTABLE_HEADER as usize)?;
+	if get::<i64>(mem, header, 0)? != 0 {
+		return Ok(false);
 	}
-	slots.retain(|rva| data_address(module, *rva, size_of::<u32>()).is_ok());
-	let rva: u64 = unique(slots).context("missing or ambiguous engine build-number signature")?;
-	let value: u32 = get(mem, at(module.base, rva)?, 0)?;
-	ensure!(value != 0, "engine build number is not initialized");
-	Ok((rva, value))
+	let info: u64 = get(mem, header, PTR)?;
+	let info_rva: u64 = info.checked_sub(module.base).context("external type_info")?;
+	let info: u64 = data_address(module, info_rva, VTABLE_HEADER as usize)?;
+	let string: u64 = get(mem, info, PTR)?;
+	let name_rva: u64 = string.checked_sub(module.base).context("external RTTI name")?;
+	let bytes: Vec<u8> = mem
+		.read_raw(data_address(module, name_rva, type_name.len())?.into(), type_name.len())
+		.data()?;
+	Ok(bytes == type_name)
 }

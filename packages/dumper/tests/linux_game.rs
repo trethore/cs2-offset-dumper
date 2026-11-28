@@ -88,12 +88,21 @@ fn inspect_fixture(edit: impl FnOnce(&mut [u8])) -> Result<(TempDir, GameDump, M
 	let len: u64 = bytes.len() as u64;
 	let mut mem: PhysicalMemoryView<FileIoMemory<Cursor<Vec<u8>>>> =
 		FileIoMemory::with_size(Cursor::new(bytes), len)?.into_phys_view();
+	const NETWORK_SERVICE: u64 = 0x300;
+	let mut engine: ElfModule = module(ENGINE, ENGINE_BASE, "GameResourceServiceClientV001");
+	if let Some(Registrations::Read { entries }) = &mut engine.registrations {
+		entries.push(InterfaceEntry {
+			name: "NetworkClientService_001".to_owned(),
+			callback_rva: 0,
+			instance_rva: Some(NETWORK_SERVICE),
+		});
+	}
 	let report: ModuleReport = ModuleReport {
 		skipped: vec![],
 		modules: vec![
 			module(CLIENT, CLIENT_BASE, "Source2ClientPrediction001"),
 			module("libinputsystem.so", INPUT_BASE, "InputSystemVersion001"),
-			module(ENGINE, ENGINE_BASE, "GameResourceServiceClientV001"),
+			engine,
 			module("libschemasystem.so", SCHEMA_BASE, "SchemaSystem_001"),
 		],
 	};
@@ -250,5 +259,66 @@ fn ambiguous_global_setters_do_not_select_the_initialized_slot() -> Result<()> {
 			.context("expected setter rejection")?
 			.contains("ambiguous")
 	);
+	Ok(())
+}
+
+const NET_CLIENT: &str = "dwNetworkGameClient";
+const CLIENT_TICK: &str = "dwNetworkGameClient_clientTickCount";
+const SERVER_TICK: &str = "dwNetworkGameClient_serverTickCount";
+const MAX_CLIENTS: &str = "dwNetworkGameClient_maxClients";
+const SIGNON: &str = "dwNetworkGameClient_signOnState";
+const NET_SLOT: u64 = 0x428;
+const CLIENT_TICK_DISP: u64 = 0x130;
+const SERVER_TICK_DISP: u64 = 0x148;
+const SIGNON_DISP: u64 = 0x110;
+const MAX_CLIENTS_DISP: u64 = 0x114;
+
+#[test]
+fn network_exports_distinguish_the_slot_from_object_displacements() -> Result<()> {
+	let (_, game, report) = inspect_fixture(|_| {})?;
+	let analysis: AnalysisResult = game.into_analysis(&report)?;
+
+	for (key, expected) in [
+		(NET_CLIENT, NET_SLOT),
+		(CLIENT_TICK, CLIENT_TICK_DISP),
+		(SERVER_TICK, SERVER_TICK_DISP),
+		(MAX_CLIENTS, MAX_CLIENTS_DISP),
+		(SIGNON, SIGNON_DISP),
+	] {
+		assert_eq!(analysis.offsets[ENGINE][key], expected, "{key}");
+	}
+	Ok(())
+}
+
+#[test]
+fn missing_network_client_and_bad_tick_load_preserve_independent_findings() -> Result<()> {
+	const CLIENT_LOAD: usize = 0x2090;
+	let result: Value = dump(|bytes| {
+		let slot: usize = (ENGINE_BASE + NET_SLOT) as usize;
+		bytes[slot..slot + size_of::<u64>()].fill(0);
+		bytes[CLIENT_LOAD] = 0;
+	})?;
+	let offsets: &Value = &result["offsets"][ENGINE];
+	assert!(offsets[NET_CLIENT][UNAVAILABLE].is_string());
+	assert!(offsets[CLIENT_TICK][UNAVAILABLE].is_string());
+	assert_eq!(offsets[SERVER_TICK]["found"], SERVER_TICK_DISP);
+	assert_eq!(offsets[MAX_CLIENTS]["found"], MAX_CLIENTS_DISP);
+	Ok(())
+}
+
+#[test]
+fn conflicting_signon_loads_do_not_hide_other_network_offsets() -> Result<()> {
+	const DECOY: usize = 0x2070;
+	const MOV: u8 = 0x8b;
+	let result: Value = dump(|bytes| bytes[DECOY] = MOV)?;
+	let offsets: &Value = &result["offsets"][ENGINE];
+	assert!(
+		offsets[SIGNON][UNAVAILABLE]
+			.as_str()
+			.context("expected ambiguous sign-on finding")?
+			.contains("ambiguous")
+	);
+	assert_eq!(offsets[NET_CLIENT]["found"], NET_SLOT);
+	assert_eq!(offsets[CLIENT_TICK]["found"], CLIENT_TICK_DISP);
 	Ok(())
 }

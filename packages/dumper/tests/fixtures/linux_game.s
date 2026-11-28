@@ -58,6 +58,30 @@ engine:
  add $8,%r12
  mov %edx,build_number(%rip)
  lea patch_string(%rip),%rdi
+.org engine+0x40
+network_client_getter:
+ mov 0x128(%rdi),%rax
+ ret
+ mov 0x110(%rdi),%edx
+ lea signon_format(%rip),%rdi
+ mov 0x114(%rbx),%ecx
+ lea maxclients_format(%rip),%rdx
+
+.org engine+0x70
+ # Decoy with the same diagnostic but no field load unless a test enables it.
+ .byte 0x90,0x97
+ .long 0x124
+ lea signon_format(%rip),%rdi
+.org engine+0x90
+tick_trace:
+ mov 0x130(%rbx),%r8d
+ .org tick_trace+48,0x90
+ mov 0x148(%rbx),%ecx
+ .org tick_trace+77,0x90
+ push %r12
+ cvtss2sd %xmm0,%xmm0
+ lea tick_format(%rip),%rdx
+
 .org engine+0x100
 build_number: .long 12345
 patch_string: .asciz "1.23.4.5"
@@ -66,6 +90,22 @@ service:
 .org service+0x50
  .quad entity_system
 entity_system: .quad 0
+
+.org engine+0x300
+network_service: .quad service_vtable
+.org network_service+0x128
+ .quad network_client
+service_vtable:
+ .zero 24*8
+ .quad network_client_getter
+network_client: .quad net_vtable
+ .quad 0,net_typeinfo
+net_vtable: .quad network_client_getter
+net_typeinfo: .quad 0,net_type_name
+net_type_name: .asciz "18CNetworkGameClient"
+signon_format: .asciz "Received signon %i when at %i\n"
+maxclients_format: .asciz "Bad maxclients (%u) from server.\n"
+tick_format: .asciz "[s%5d c%5d t%6.3f] ClientPollNetworking client tick += %d -> %d\n"
 
 .org 0x3000
 schema:

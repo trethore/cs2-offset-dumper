@@ -1,0 +1,207 @@
+use super::{
+	ENGINE, ElfModule, Finding, MAX_CODE, ModuleReport, at, data_address, get, has_primary_type, instance, module,
+	rip_target, targets, unique,
+};
+use anyhow::{Context, Result, ensure};
+use memchr::memmem;
+use memflow::prelude::v1::{MemoryView, PartialResultExt};
+use std::collections::{BTreeMap, BTreeSet};
+
+type EngineOffsets = BTreeMap<&'static str, Finding<u64>>;
+const BUILD: &str = "dwBuildNumber";
+const MAX_CLIENTS: &str = "dwNetworkGameClient_maxClients";
+const SIGNON: &str = "dwNetworkGameClient_signOnState";
+const CLIENT_TICK: &str = "dwNetworkGameClient_clientTickCount";
+const SERVER_TICK: &str = "dwNetworkGameClient_serverTickCount";
+
+fn client_slot(mem: &mut impl MemoryView, report: &ModuleReport) -> Result<u64> {
+	// NetworkClientService_001's virtual accessor returns its current game client.
+	const GET_CLIENT_INDEX: u64 = 24;
+	const PTR: u64 = size_of::<u64>() as u64;
+	const GETTER_SIZE: usize = 8;
+	let engine: &ElfModule = module(report, ENGINE)?;
+	let service: u64 = instance(report, ENGINE, "NetworkClientService_001")?;
+	let table: u64 = get(mem, data_address(engine, service, size_of::<u64>())?, 0)?;
+	let entry: u64 = at(
+		table.checked_sub(engine.base).context("external service vtable")?,
+		GET_CLIENT_INDEX * PTR,
+	)?;
+	let getter: u64 = get(mem, data_address(engine, entry, size_of::<u64>())?, 0)?;
+	let rva: u64 = getter.checked_sub(engine.base).context("external client accessor")?;
+	ensure!(
+		engine.executable_segments.iter().any(|seg| rva
+			.checked_sub(seg.rva)
+			.and_then(|off| off.checked_add(GETTER_SIZE as u64))
+			.is_some_and(|end| end <= seg.size)),
+		"client accessor outside engine code"
+	);
+	let code: Vec<u8> = mem.read_raw(getter.into(), GETTER_SIZE).data()?;
+	let disp: u64 = code
+		.strip_suffix(b"\xc3")
+		.and_then(|load| member(load, b"\x48\x8b\x87"))
+		.context("unrecognized client accessor")?;
+	let slot: u64 = at(service, disp)?;
+	let client: u64 = get(mem, data_address(engine, slot, size_of::<u64>())?, 0)?;
+	let vptr: u64 = get(mem, client, 0)?;
+	ensure!(
+		has_primary_type(mem, engine, vptr, b"18CNetworkGameClient\0")?,
+		"unexpected network client type"
+	);
+	Ok(slot)
+}
+
+#[derive(Default)]
+struct Candidates {
+	build: BTreeSet<u64>,
+	members: BTreeMap<&'static str, BTreeSet<u64>>,
+}
+
+// The field is the disp32 of the load into the printf argument register,
+// not the RIP-relative address of the format string.
+fn member(bytes: &[u8], opcode: &[u8]) -> Option<u64> {
+	let disp: &[u8] = bytes.strip_prefix(opcode)?.get(..size_of::<i32>())?;
+	i32::from_le_bytes(disp.try_into().ok()?).try_into().ok()
+}
+
+fn format_matches(
+	mem: &mut impl MemoryView,
+	module: &ElfModule,
+	bytes: &[u8],
+	rva: u64,
+	end: usize,
+	lea: &[u8],
+	expected: &[u8],
+) -> bool {
+	let Some(target) = rip_target(bytes, rva, end, lea) else {
+		return false;
+	};
+	let Ok(address) = data_address(module, target, expected.len()) else {
+		return false;
+	};
+	mem.read_raw(address.into(), expected.len())
+		.data()
+		.is_ok_and(|s| s == expected)
+}
+
+struct MemberUse {
+	key: &'static str,
+	load: &'static [u8],
+	load_to_lea: usize,
+	format_load: &'static [u8],
+	format: &'static [u8],
+}
+
+impl MemberUse {
+	fn collect(
+		&self,
+		mem: &mut impl MemoryView,
+		module: &ElfModule,
+		bytes: &[u8],
+		rva: u64,
+		values: &mut BTreeSet<u64>,
+	) {
+		values.extend(memmem::find_iter(bytes, self.format_load).filter_map(|start| {
+			let end: usize = start + self.format_load.len() + size_of::<i32>();
+			let lea: usize = end - RIP_LOAD_SIZE;
+			let load: usize = lea.checked_sub(self.load_to_lea)?;
+			let value: u64 = member(&bytes[load..lea], self.load)?;
+			(end <= bytes.len() && format_matches(mem, module, bytes, rva, end, self.format_load, self.format))
+				.then_some(value)
+		}));
+	}
+}
+
+const RIP_LOAD_SIZE: usize = 7;
+const FIELD_LOAD_SIZE: usize = 6;
+// The tick trace labels its first two integer arguments "s" (ecx) and "c" (r8d).
+const TICK_TRACE: &[u8] = b"[s%5d c%5d t%6.3f] ClientPollNetworking client tick += %d -> %d\n\0";
+const TICK_FORMAT_LOAD: &[u8] = b"\x41\x54\xf3\x0f\x5a\xc0\x48\x8d\x15";
+const MEMBER_USES: &[MemberUse] = &[
+	MemberUse {
+		key: SIGNON,
+		load: b"\x8b\x97",
+		load_to_lea: FIELD_LOAD_SIZE,
+		format_load: b"\x48\x8d\x3d",
+		format: b"Received signon %i when at %i\n\0",
+	},
+	MemberUse {
+		key: MAX_CLIENTS,
+		load: b"\x8b\x8b",
+		load_to_lea: FIELD_LOAD_SIZE,
+		format_load: b"\x48\x8d\x15",
+		format: b"Bad maxclients (%u) from server.\n\0",
+	},
+	MemberUse {
+		key: CLIENT_TICK,
+		load: b"\x44\x8b\x83",
+		load_to_lea: 83,
+		format_load: TICK_FORMAT_LOAD,
+		format: TICK_TRACE,
+	},
+	MemberUse {
+		key: SERVER_TICK,
+		load: b"\x8b\x8b",
+		load_to_lea: 35,
+		format_load: TICK_FORMAT_LOAD,
+		format: TICK_TRACE,
+	},
+];
+
+fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Candidates> {
+	let mut candidates: Candidates = Candidates::default();
+	// The PatchVersion parser removes dots, converts the digits, and stores
+	// the u32 before copying the original string. ClientVersion is separate.
+	const STORE: &[u8] = b"\x89\xc2\x4c\x89\xf6\x49\x83\xc4\x08\x89\x15";
+	const COPY: &[u8] = b"\x48\x8d\x3d";
+	for seg in &module.executable_segments {
+		ensure!(seg.size <= MAX_CODE, "engine code segment too large");
+		let bytes: Vec<u8> = mem
+			.read_raw(at(module.base, seg.rva)?.into(), usize::try_from(seg.size)?)
+			.data()?;
+		targets(&bytes, seg.rva, STORE, COPY, &mut candidates.build);
+		for site in MEMBER_USES {
+			site.collect(
+				mem,
+				module,
+				&bytes,
+				seg.rva,
+				candidates.members.entry(site.key).or_default(),
+			);
+		}
+	}
+	Ok(candidates)
+}
+
+pub(super) fn offsets(mem: &mut impl MemoryView, report: &ModuleReport) -> (EngineOffsets, Option<u32>) {
+	let mut offsets: EngineOffsets = BTreeMap::from([("dwNetworkGameClient", client_slot(mem, report).into())]);
+	let scan_result: Result<(&ElfModule, Candidates)> =
+		module(report, ENGINE).and_then(|engine| Ok((engine, scan(mem, engine)?)));
+	let (engine, mut candidates) = match scan_result {
+		Ok(pair) => pair,
+		Err(error) => {
+			for key in [BUILD, SIGNON, MAX_CLIENTS, CLIENT_TICK, SERVER_TICK] {
+				offsets.insert(key, Finding::Unavailable(format!("{error:#}")));
+			}
+			return (offsets, None);
+		}
+	};
+	for key in [SIGNON, MAX_CLIENTS, CLIENT_TICK, SERVER_TICK] {
+		let disp: Result<u64> = candidates
+			.members
+			.remove(key)
+			.and_then(unique)
+			.context("missing or ambiguous labeled member load");
+		offsets.insert(key, disp.into());
+	}
+	let build: Result<(u64, u32)> = read_build(mem, engine, candidates.build);
+	let number: Option<u32> = build.as_ref().ok().map(|(_, value)| *value);
+	offsets.insert(BUILD, build.map(|(rva, _)| rva).into());
+	(offsets, number)
+}
+fn read_build(mem: &mut impl MemoryView, module: &ElfModule, mut slots: BTreeSet<u64>) -> Result<(u64, u32)> {
+	slots.retain(|rva| data_address(module, *rva, size_of::<u32>()).is_ok());
+	let rva: u64 = unique(slots).context("missing or ambiguous engine build-number signature")?;
+	let value: u32 = get(mem, at(module.base, rva)?, 0)?;
+	ensure!(value != 0, "engine build number is not initialized");
+	Ok((rva, value))
+}

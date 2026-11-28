@@ -76,30 +76,9 @@ pub(super) fn buttons(mem: &mut impl MemoryView, module: &ElfModule, slot: u64) 
 	Ok(buttons)
 }
 
-// Under the Itanium C++ ABI the two words before a primary vtable address
-// point are the offset-to-top and type_info pointer, respectively.
 fn is_csgo_input(mem: &mut impl MemoryView, module: &ElfModule, rva: u64) -> Result<bool> {
-	const PTR: u64 = size_of::<u64>() as u64;
-	const VTABLE_HEADER: u64 = 0x10;
-	const TYPE: &[u8] = b"10CCSGOInput\0";
 	let vptr: u64 = get(mem, data_address(module, rva, size_of::<u64>())?, 0)?;
-	let vtable: u64 = vptr
-		.checked_sub(module.base)
-		.and_then(|o| o.checked_sub(VTABLE_HEADER))
-		.context("not a client vtable")?;
-	let header: u64 = data_address(module, vtable, VTABLE_HEADER as usize)?;
-	if get::<i64>(mem, header, 0)? != 0 {
-		return Ok(false);
-	}
-	let info: u64 = get(mem, header, PTR)?;
-	let info_rva: u64 = info.checked_sub(module.base).context("external type_info")?;
-	let info: u64 = data_address(module, info_rva, VTABLE_HEADER as usize)?;
-	let string: u64 = get(mem, info, PTR)?;
-	let name_rva: u64 = string.checked_sub(module.base).context("external RTTI name")?;
-	let bytes: Vec<u8> = mem
-		.read_raw(data_address(module, name_rva, TYPE.len())?.into(), TYPE.len())
-		.data()?;
-	Ok(bytes == TYPE)
+	super::has_primary_type(mem, module, vptr, b"10CCSGOInput\0")
 }
 
 pub(super) fn input_slot(mem: &mut impl MemoryView, module: &ElfModule, instance: u64) -> Result<u64> {
