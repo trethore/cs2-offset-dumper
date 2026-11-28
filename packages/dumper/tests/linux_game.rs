@@ -23,6 +23,8 @@ const UNAVAILABLE: &str = "unavailable";
 const CLIENT_BASE: u64 = 0x1000;
 const ENGINE_BASE: u64 = 0x2000;
 const SCHEMA_BASE: u64 = 0x3000;
+const SOUND_BASE: u64 = 0x19000;
+const SOUND: &str = "libsoundsystem.so";
 const INPUT_BASE: u64 = 0x18000;
 const CODE_SIZE: u64 = 0x100;
 const DATA_START: u64 = 0x100;
@@ -123,6 +125,7 @@ fn inspect_fixture(edit: impl FnOnce(&mut [u8])) -> Result<(TempDir, GameDump, M
 		skipped: vec![],
 		modules: vec![
 			client,
+			module(SOUND, SOUND_BASE, "SoundSystem001"),
 			module("libinputsystem.so", INPUT_BASE, "InputSystemVersion001"),
 			engine,
 			module("libschemasystem.so", SCHEMA_BASE, "SchemaSystem_001"),
@@ -225,7 +228,14 @@ fn shared_exports_keep_native_module_names_and_values() -> Result<()> {
 	);
 	let offsets: Value = read_json(&dir, "offsets.json")?;
 	assert_eq!(offsets[ENGINE][BUILD_KEY], DATA_START);
-	assert!(offsets.get("libsoundsystem.so").is_none());
+	const ANGLE_FIELD: u64 = 0x148;
+	const MATRIX: u64 = 0xe00;
+	const INDEX_FIELD: u64 = 0x128;
+	const SOUND_FIELD: u64 = 0x38;
+	assert_eq!(offsets[CLIENT]["dwViewAngles"], INSTANCE + ANGLE_FIELD);
+	assert_eq!(offsets[CLIENT]["dwViewMatrix"], MATRIX);
+	assert_eq!(offsets[CLIENT]["dwGameEntitySystem_highestEntityIndex"], INDEX_FIELD);
+	assert_eq!(offsets[SOUND]["dwSoundSystem_engineViewData"], SOUND_FIELD);
 	const FIXTURE_BUILD: u32 = 12345;
 	assert_eq!(read_json(&dir, "info.json")?["build_number"], FIXTURE_BUILD);
 	let schema: Value = read_json(&dir, "libfixture_so.json")?;

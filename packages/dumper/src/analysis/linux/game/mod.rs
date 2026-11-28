@@ -19,6 +19,7 @@ mod export;
 mod globals;
 mod schemas;
 mod sensitivity;
+mod view;
 pub use schemas::Scope;
 
 const CLIENT: &str = "libclient.so";
@@ -51,6 +52,8 @@ impl<T> From<Result<T>> for Finding<T> {
 pub struct GameDump {
 	pub buttons: Finding<ButtonMap>,
 	pub build_number: Option<u32>,
+	/// dwViewAngles and dwViewMatrix address inline client data. dwSoundSystem_engineViewData
+	/// and dwGameEntitySystem_highestEntityIndex are object-relative byte displacements.
 	/// Network-client members are byte displacements from the object, not RVAs.
 	/// dwNetworkGameClient is the engine-relative RVA of its pointer slot.
 	/// dwWeaponC4 is the RVA of the weapon vector's storage-pointer slot; dwPlantedC4 is the planted list's head slot.
@@ -83,6 +86,17 @@ impl GameDump {
 			(
 				CLIENT,
 				BTreeMap::from([
+					("dwViewAngles", slot(&scans, |s| s.angles).into()),
+					("dwViewMatrix", slot(&scans, |s| s.matrix).into()),
+					(
+						"dwGameEntitySystem_highestEntityIndex",
+						entity
+							.as_ref()
+							.ok()
+							.and_then(|_| slot(&scans, |s| s.highest_index).ok())
+							.context("missing verified entity system or index signature")
+							.into(),
+					),
 					("dwCSGOInput", slot(&scans, |s| s.input).into()),
 					("dwLocalPlayerController", slot(&scans, |s| s.controller).into()),
 					("dwViewRender", slot(&scans, |s| s.view_render).into()),
@@ -113,6 +127,10 @@ impl GameDump {
 			(INPUT, BTreeMap::from([("dwInputSystem", input_slot.into())])),
 			(SCHEMA, BTreeMap::from([("dwSchemaSystem", schema.into())])),
 		]);
+		offsets
+			.entry(SOUND)
+			.or_default()
+			.insert("dwSoundSystem_engineViewData", view::sound_field(mem, report).into());
 		for (module, key, interface) in [
 			(CLIENT, "dwPrediction", "Source2ClientPrediction001"),
 			(SOUND, "dwSoundSystem", "SoundSystem001"),

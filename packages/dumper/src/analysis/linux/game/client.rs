@@ -31,9 +31,13 @@ pub(super) struct Slots {
 	pub sensitivity: Option<(u64, u64)>,
 	pub entity_list: Option<u64>,
 	pub input: Option<u64>,
+	pub angles: Option<u64>,
+	pub matrix: Option<u64>,
+	pub highest_index: Option<u64>,
 }
 
 pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule, prediction: Option<u64>) -> Result<Slots> {
+	let mut views: super::view::ClientFields = Default::default();
 	let mut buttons: BTreeSet<u64> = BTreeSet::new();
 	let mut entity: BTreeSet<u64> = BTreeSet::new();
 	let mut entity_list: BTreeSet<u64> = BTreeSet::new();
@@ -50,6 +54,7 @@ pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule, prediction: Op
 			.read_raw(at(module.base, seg.rva)?.into(), usize::try_from(seg.size)?)
 			.data()?;
 		state.scan(&bytes, seg.rva);
+		views.scan(&bytes, seg.rva);
 		// Both paths of the local-player getter return a pointer slot. Other
 		// split-screen getters have the same shape, so check the pointee's RTTI.
 		const CONTROLLER_LOAD: &[u8] = b"\xff\x90\x10\x03\x00\x00\x48\x8b\x05";
@@ -70,6 +75,7 @@ pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule, prediction: Op
 	}
 	getters.retain(|rva| is_csgo_input(mem, module, *rva).unwrap_or(false));
 	buttons.retain(|rva| data_address(module, *rva, size_of::<u64>()).is_ok());
+	let input: Option<u64> = unique(getters);
 	Ok(Slots {
 		state: state.resolve(mem, module, prediction),
 		buttons: unique(buttons),
@@ -81,7 +87,10 @@ pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule, prediction: Op
 		global_vars: globals::verified_slot(mem, module, &globals),
 		entity: unique(entity),
 		entity_list: unique(entity_list),
-		input: unique(getters),
+		input,
+		angles: views.angles(module, input),
+		matrix: views.matrix(module),
+		highest_index: unique(views.indices),
 	})
 }
 pub(super) fn buttons(mem: &mut impl MemoryView, module: &ElfModule, slot: u64) -> Result<ButtonMap> {

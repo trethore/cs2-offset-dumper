@@ -162,6 +162,23 @@ prediction_pawn: .quad 0,0
  mov -0x100(%rbp),%rax
  mov %rbx,reservation_slot(%rip)
  lea -0x18(%rax),%rdi
+.org client+0xc30
+ lea 0x148(%rdi),%rdx
+ test %eax,%eax
+ je .+0x1c
+ sub $1,%eax
+ cltq
+ imul $0x440,%rax,%rax
+ cmp $0x3fff,%dx
+ ja .+0x58
+ addl $1,0x128(%rdi)
+ test %rsi,%rsi
+ lea client+0xe00(%rip),%r8
+ mov %r13,%rsi
+ lea client+0xe40(%rip),%rcx
+ movss client+0xe00(%rip),%xmm0
+ mulss 4(%rbx),%xmm1
+ mulss (%rbx),%xmm0
 .org client+0xcc0
 reservation_ctor:
  push %rbp
@@ -340,3 +357,11 @@ input_system:
  ret
 .org input_system+0x400
 dispatch_slot: .quad input_system+0x200
+
+.org 0x19000
+ movsd (%rbx),%xmm0
+ lea 0x38(%r12),%rdi
+ movsd %xmm0,0x38(%r12)
+ movsd 8(%rbx),%xmm0
+ movsd %xmm0,0x40(%r12)
+.org 0x1a000
