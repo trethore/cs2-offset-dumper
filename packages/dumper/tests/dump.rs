@@ -72,7 +72,11 @@ fn analyzes_fixture_and_writes_each_format() -> Result<()> {
 	let mut process: TestProcess = process()?;
 	let result: AnalysisResult = analyze_all(&mut process)?;
 	assert!(result.buttons.contains_key("use"));
-	assert!(result.interfaces[CLIENT].contains_key("Example001"));
+	assert_eq!(result.interfaces[CLIENT].keys().collect::<Vec<_>>(), ["Example001"]);
+	assert_eq!(
+		result.interfaces[CLIENT]["Example001"],
+		result.offsets[CLIENT]["dwCSGOInput"]
+	);
 	assert!(result.offsets[CLIENT].contains_key("dwViewAngles"));
 	let dir: TempDir = TempDir::new()?;
 	let formats: Vec<String> = ["cs", "hpp", "json", "rs", "zig"]

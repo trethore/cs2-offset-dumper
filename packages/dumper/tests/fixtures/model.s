@@ -11,6 +11,23 @@ create_instance:
  lea instance(%rip), %rax
  ret
 
+allocating_factory:
+ sub $40,%rsp
+ mov $8,%ecx
+ call allocation_stub
+ add $40,%rsp
+ ret
+allocation_stub:
+ xor %eax,%eax
+ ret
+outside_getter:
+ .byte 0x48,0x8d,0x05
+ .long 0x100000
+ ret
+code_getter:
+ lea create_instance(%rip),%rax
+ ret
+
 # Minimal instruction sequences consumed by the individual readers.
  mov buttons(%rip), %rdx
  .byte 0x48,0x85,0xd2,0x74,0,0x48,0x8b,0x02,0x48,0x85,0xc0
@@ -33,7 +50,10 @@ create_instance:
 instance: .quad 0
 build_number: .long 1234
 registrations: .quad registration
-registration: .quad create_instance, iface_name, 0
+registration: .quad allocating_factory, alloc_name, outside_registration
+outside_registration: .quad outside_getter, outside_name, code_registration
+code_registration: .quad code_getter, code_name, static_registration
+static_registration: .quad create_instance, iface_name, 0
 buttons: .quad button
 button:
  .quad 0, button_name
@@ -97,6 +117,9 @@ members:
  .quad alias_name,1,0,0
  .quad max_name,-1,0,0
 module_name: .asciz "client"
+alloc_name: .asciz "Alloc001"
+outside_name: .asciz "Outside001"
+code_name: .asciz "Code001"
 iface_name: .asciz "Example001"
 button_name: .asciz "use"
 class_name: .asciz "Player"
