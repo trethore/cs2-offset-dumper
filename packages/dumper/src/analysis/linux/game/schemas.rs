@@ -1,5 +1,5 @@
 use super::{ElfModule, Finding, ModuleReport, SCHEMA, at, data_address, get, module, name};
-use crate::analysis::{ClassField, EnumMember};
+use crate::analysis::{ClassField, ClassMetadata, EnumMember};
 use anyhow::{Context, Result, ensure};
 use memflow::prelude::v1::MemoryView;
 use serde::Serialize;
@@ -57,6 +57,7 @@ pub struct SchemaClass {
 	pub size: u32,
 	pub parent: Option<String>,
 	pub metadata: Vec<String>,
+	pub metadata_values: Vec<ClassMetadata>,
 	pub fields: Vec<ClassField>,
 }
 #[derive(Debug, Serialize)]
@@ -165,8 +166,15 @@ fn class(mem: &mut impl MemoryView, binding: u64) -> Result<SchemaClass> {
 	ensure!(count <= MAX_MEMBERS, "invalid metadata count");
 	let table: u64 = get(mem, binding, METADATA)?;
 	let mut metadata: Vec<String> = Vec::new();
+	let mut metadata_values: Vec<ClassMetadata> = Vec::new();
 	for i in 0..count {
-		metadata.push(pointer_name(mem, table, u64::from(i) * METADATA_STRIDE)?);
+		let entry: u64 = at(table, u64::from(i) * METADATA_STRIDE)?;
+		let tag: String = pointer_name(mem, entry, 0)?;
+		let value: u64 = get(mem, entry, POINTER)?;
+		if value != 0 {
+			metadata_values.push(metadata_value(mem, &tag, value)?);
+		}
+		metadata.push(tag);
 	}
 
 	Ok(SchemaClass {
@@ -174,9 +182,23 @@ fn class(mem: &mut impl MemoryView, binding: u64) -> Result<SchemaClass> {
 		size,
 		parent,
 		metadata,
+		metadata_values,
 		fields,
 	})
 }
+fn metadata_value(mem: &mut impl MemoryView, tag: &str, value: u64) -> Result<ClassMetadata> {
+	Ok(match tag {
+		"MNetworkChangeCallback" => ClassMetadata::NetworkChangeCallback {
+			name: pointer_name(mem, value, 0)?,
+		},
+		"MNetworkVarNames" => ClassMetadata::NetworkVarNames {
+			name: pointer_name(mem, value, 0)?,
+			type_name: pointer_name(mem, value, POINTER)?.replace(' ', ""),
+		},
+		_ => ClassMetadata::Unknown { name: tag.to_owned() },
+	})
+}
+
 fn enumeration(mem: &mut impl MemoryView, binding: u64) -> Result<SchemaEnum> {
 	let width: u8 = get(mem, binding, ENUM_WIDTH)?;
 	const ENUM_WIDTHS: &[u8] = &[

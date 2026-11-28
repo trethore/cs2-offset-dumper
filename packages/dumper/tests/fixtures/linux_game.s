@@ -312,7 +312,7 @@ enum_node: .quad 0,0,enum_info
 class_info:
  .quad class_info,class_name,module_name,0
  .long 64
- .short 1,1
+ .short 1,3
  .org class_info+0x30
  .quad field,parent_link,0,metadata
 field: .quad field_name,field_type
@@ -321,7 +321,13 @@ field: .quad field_name,field_type
 parent_link: .quad 0,parent_info
 parent_info: .quad parent_info,parent_name
 field_type: .quad 0,type_name
-metadata: .quad metadata_name,0
+metadata: .quad metadata_name,0,callback_tag,callback_value,var_tag,var_value
+callback_value: .quad callback_name
+var_value: .quad field_name,var_type
+callback_name: .asciz "OnScoreChanged"
+callback_tag: .asciz "MNetworkChangeCallback"
+var_tag: .asciz "MNetworkVarNames"
+var_type: .asciz "unsigned int"
 enum_info:
  .quad enum_info,enum_name,module_name
  .byte 4,4,0,0

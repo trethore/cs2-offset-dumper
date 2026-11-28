@@ -17,6 +17,8 @@ use tempfile::TempDir;
 const CLIENT: &str = "libclient.so";
 const ENGINE: &str = "libengine2.so";
 const BUILD_KEY: &str = "dwBuildNumber";
+const FIXTURE_PLAYER: &str = "FixturePlayer";
+const NETWORK_VARS: &str = "NetworkVarNames";
 const FIXTURE: &str = "libfixture.so";
 const ENTITY_SYSTEM: &str = "dwGameEntitySystem";
 const UNAVAILABLE: &str = "unavailable";
@@ -65,7 +67,7 @@ fn module(name: &str, base: u64, interface: &str) -> ElfModule {
 		registrations: Some(Registrations::Read {
 			entries: vec![InterfaceEntry {
 				name: interface.to_owned(),
-				callback_rva: 0,
+				callback_rva: Some(0),
 				instance_rva: Some(INSTANCE),
 			}],
 		}),
@@ -104,7 +106,7 @@ fn inspect_fixture(edit: impl FnOnce(&mut [u8])) -> Result<(TempDir, GameDump, M
 	if let Some(Registrations::Read { entries }) = &mut engine.registrations {
 		entries.push(InterfaceEntry {
 			name: "NetworkClientService_001".to_owned(),
-			callback_rva: 0,
+			callback_rva: Some(0),
 			instance_rva: Some(NETWORK_SERVICE),
 		});
 	}
@@ -154,11 +156,15 @@ fn reads_native_game_data() -> Result<()> {
 	let scopes: &Value = &result["schemas"]["found"];
 	assert!(scopes["!GlobalTypes"]["found"]["classes"].is_object());
 	let scope: &Value = &scopes[FIXTURE]["found"];
-	let class: &Value = &scope["classes"]["FixturePlayer"];
+	let class: &Value = &scope["classes"][FIXTURE_PLAYER];
 	assert_eq!(class["parent"], "Entity");
 	assert_eq!(class["fields"][0]["type_name"], "int32");
 	assert_eq!(class["fields"][0]["offset"], FIELD_OFFSET);
 	assert_eq!(class["metadata"][0], "MNotSaved");
+	let values: &Value = &class["metadata_values"];
+	assert_eq!(values[0]["NetworkChangeCallback"]["name"], "OnScoreChanged");
+	assert_eq!(values[1][NETWORK_VARS]["name"], "score");
+	assert_eq!(values[1][NETWORK_VARS]["type_name"], "unsignedint");
 	assert_eq!(scope["enums"]["State"]["members"][0]["value"], -1);
 	Ok(())
 }
@@ -240,9 +246,14 @@ fn shared_exports_keep_native_module_names_and_values() -> Result<()> {
 	assert_eq!(read_json(&dir, "info.json")?["build_number"], FIXTURE_BUILD);
 	let schema: Value = read_json(&dir, "libfixture_so.json")?;
 	assert_eq!(
-		schema[FIXTURE]["classes"]["FixturePlayer"]["fields"]["score"],
+		schema[FIXTURE]["classes"][FIXTURE_PLAYER]["fields"]["score"],
 		FIELD_OFFSET
 	);
+	let values: &Value = &schema[FIXTURE]["classes"][FIXTURE_PLAYER]["metadata"];
+	assert_eq!(values[0]["type"], "NetworkChangeCallback");
+	assert_eq!(values[0]["name"], "OnScoreChanged");
+	assert_eq!(values[1]["type"], NETWORK_VARS);
+	assert_eq!(values[1]["type_name"], "unsignedint");
 	assert!(dir.path().join("_GlobalTypes.rs").is_file());
 	assert!(fs::read_to_string(dir.path().join("buttons.rs"))?.contains("// Module: libclient.so"));
 	Ok(())

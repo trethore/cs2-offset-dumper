@@ -1,5 +1,5 @@
 use super::{CLIENT, Finding, GameDump, GameOffsets, ModuleReport, Registrations, Scope, Scopes};
-use crate::analysis::{AnalysisResult, ButtonMap, Class, ClassMetadata, Enum, InterfaceMap, OffsetMap, SchemaMap};
+use crate::analysis::{AnalysisResult, ButtonMap, Class, Enum, InterfaceMap, OffsetMap, SchemaMap};
 use anyhow::Result;
 use std::collections::BTreeMap;
 
@@ -77,11 +77,7 @@ impl Scope {
 				module_name: class.module,
 				parent_name: class.parent,
 				fields: class.fields,
-				metadata: class
-					.metadata
-					.into_iter()
-					.map(|name| ClassMetadata::Unknown { name })
-					.collect(),
+				metadata: class.metadata_values,
 			})
 			.collect();
 		let mut enums: Vec<Enum> = Vec::new();

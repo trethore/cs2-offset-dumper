@@ -14,6 +14,7 @@ use tempfile::TempDir;
 
 const FACTORY_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/elf_factory.c");
 const REGISTRY_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/elf_registrations.S");
+const ALIAS_SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/elf_aliases.S");
 const TARGET_NAME: &str = "elf-target";
 const LIBRARY_NAME: &str = "libfixture.so";
 
@@ -27,7 +28,9 @@ fn compile(command: &mut Command) -> Result<()> {
 enum Factory {
 	Unknown,
 	Registry,
+	Compact,
 	Cycle,
+	Aliases,
 }
 
 fn inspect_target(link_mode: &str, factory: Factory) -> Result<()> {
@@ -47,9 +50,17 @@ fn inspect_target(link_mode: &str, factory: Factory) -> Result<()> {
 		if factory == Factory::Cycle {
 			library.arg("-DCYCLIC_LIST");
 		}
+		if factory == Factory::Compact {
+			library.arg("-DCOMPACT_LIST");
+		}
+		let source: &str = if factory == Factory::Aliases {
+			ALIAS_SOURCE
+		} else {
+			REGISTRY_SOURCE
+		};
 		compile(
 			library
-				.args(["-shared", "-fPIC", REGISTRY_SOURCE, "-o"])
+				.args(["-shared", "-fPIC", source, "-o"])
 				.arg(dir.path().join(LIBRARY_NAME)),
 		)?;
 		cc.arg("-L").arg(dir.path()).args(["-lfixture", "-Wl,-rpath,$ORIGIN"]);
@@ -91,19 +102,35 @@ fn check_factory(child: &mut Child, module_name: &str, factory: Factory) -> Resu
 			.any(|seg| (seg.rva..seg.rva + seg.size).contains(&rva))
 	);
 	match module.registrations.as_ref().context("missing registration status")? {
+		Registrations::Read { entries } if factory == Factory::Aliases => {
+			let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+			assert_eq!(names, ["Alias001", "Alias002", "Alias003", "Alias004"]);
+			let object: u64 = entries[0].instance_rva.context("missing alias object")?;
+			assert!(
+				entries
+					.iter()
+					.all(|entry| entry.callback_rva.is_none() && entry.instance_rva == Some(object))
+			);
+		}
 		Registrations::Read { entries } => {
-			assert!(factory == Factory::Registry);
+			assert!(matches!(factory, Factory::Registry | Factory::Compact));
 			assert_eq!(
 				entries.iter().map(|e| e.name.as_str()).collect::<Vec<&str>>(),
 				["Example001", "Other002"]
 			);
 			assert!(entries[0].instance_rva.is_some());
-			assert!(entries[1].instance_rva.is_none());
+			if factory == Factory::Compact {
+				assert_eq!(entries[0].instance_rva, entries[1].instance_rva);
+			} else {
+				assert!(entries[1].instance_rva.is_none());
+			}
 		}
 		Registrations::Unavailable { reason } => match factory {
 			Factory::Cycle => assert_eq!(reason, "cyclic registration list"),
 			Factory::Unknown => assert!(!reason.is_empty()),
-			Factory::Registry => anyhow::bail!("unexpected registration failure: {reason}"),
+			Factory::Registry | Factory::Compact | Factory::Aliases => {
+				anyhow::bail!("unexpected registration failure: {reason}")
+			}
 		},
 	}
 	Ok(())
@@ -159,4 +186,14 @@ fn factory_rva_matches_runtime_address_in_shared_library() -> Result<()> {
 #[test]
 fn rejects_cyclic_registration_list() -> Result<()> {
 	inspect_target("-pie", Factory::Cycle)
+}
+
+#[test]
+fn literal_aliases_share_the_returned_object() -> Result<()> {
+	inspect_target("-pie", Factory::Aliases)
+}
+
+#[test]
+fn compact_list_resolves_initialized_guarded_instance() -> Result<()> {
+	inspect_target("-pie", Factory::Compact)
 }
