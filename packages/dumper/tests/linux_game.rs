@@ -10,7 +10,6 @@ use memflow::{connector::FileIoMemory, prelude::v1::*};
 use serde_json::Value;
 use std::fs;
 use std::io::Cursor;
-use std::iter::once;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use tempfile::TempDir;
@@ -27,6 +26,7 @@ const SCHEMA_BASE: u64 = 0x3000;
 const INPUT_BASE: u64 = 0x18000;
 const CODE_SIZE: u64 = 0x100;
 const DATA_START: u64 = 0x100;
+const SECOND_CODE: u64 = 0x800;
 const MODULE_SIZE: u64 = 0x1000;
 const INSTANCE: u64 = 0x200;
 const BUTTON_SLOT: u64 = 0x400;
@@ -45,11 +45,17 @@ fn module(name: &str, base: u64, interface: &str) -> ElfModule {
 	ElfModule {
 		name: name.to_owned(),
 		base,
-		executable_segments: vec![ExecutableSegment {
-			rva: 0,
-			size: CODE_SIZE,
-		}],
-		data_segments: once(DATA_START..MODULE_SIZE).collect(),
+		executable_segments: vec![
+			ExecutableSegment {
+				rva: 0,
+				size: CODE_SIZE,
+			},
+			ExecutableSegment {
+				rva: SECOND_CODE,
+				size: CODE_SIZE,
+			},
+		],
+		data_segments: vec![DATA_START..SECOND_CODE, SECOND_CODE + CODE_SIZE..MODULE_SIZE],
 		create_interface_rva: None,
 		registrations: Some(Registrations::Read {
 			entries: vec![InterfaceEntry {
@@ -372,5 +378,53 @@ fn ambiguous_window_getter_does_not_hide_client_data() -> Result<()> {
 	assert!(offsets[ENGINE][WIDTH][UNAVAILABLE].is_string());
 	assert!(offsets[ENGINE][HEIGHT][UNAVAILABLE].is_string());
 	assert_eq!(offsets[CLIENT][RULES]["found"], RULES_SLOT);
+	Ok(())
+}
+
+const LOCAL_CONTROLLER: &str = "dwLocalPlayerController";
+const VIEW_RENDER: &str = "dwViewRender";
+const DELTA_TICK: &str = "dwNetworkGameClient_deltaTick";
+const BACKGROUND_MAP: &str = "dwNetworkGameClient_isBackgroundMap";
+const LOCAL_PLAYER: &str = "dwNetworkGameClient_localPlayer";
+const CONTROLLER_SLOT: u64 = 0x900;
+const RENDERER_SLOT: u64 = 0x908;
+const DELTA_MEMBER: u64 = 0x160;
+const BACKGROUND_MEMBER: u64 = 0x164;
+const LOCAL_MEMBER: u64 = 0x170;
+
+#[test]
+fn exports_typed_client_slots_and_network_member_displacements() -> Result<()> {
+	let (_, game, report) = inspect_fixture(|_| {})?;
+	let result: AnalysisResult = game.into_analysis(&report)?;
+	for (module, key, value) in [
+		(CLIENT, LOCAL_CONTROLLER, CONTROLLER_SLOT),
+		(CLIENT, VIEW_RENDER, RENDERER_SLOT),
+		(ENGINE, DELTA_TICK, DELTA_MEMBER),
+		(ENGINE, BACKGROUND_MAP, BACKGROUND_MEMBER),
+		(ENGINE, LOCAL_PLAYER, LOCAL_MEMBER),
+	] {
+		assert_eq!(result.offsets[module][key], value, "{key}");
+	}
+	Ok(())
+}
+
+#[test]
+fn ambiguous_controller_and_member_load_leave_other_results_intact() -> Result<()> {
+	const DECOY_SLOT: usize = 0x1910;
+	const LOCAL_USE: usize = 0x2850;
+	const DUPLICATE: usize = 0x2890;
+	const DISPATCH_SIZE: usize = 24;
+	const LOCAL_DISPLACEMENT: usize = 10;
+	let result: Value = dump(|bytes| {
+		let controller: usize = (CLIENT_BASE + CONTROLLER_SLOT) as usize;
+		bytes.copy_within(controller..controller + size_of::<u64>(), DECOY_SLOT);
+		bytes.copy_within(LOCAL_USE..LOCAL_USE + DISPATCH_SIZE, DUPLICATE);
+		bytes[DUPLICATE + LOCAL_DISPLACEMENT] ^= 1;
+	})?;
+	let offsets: &Value = &result["offsets"];
+	assert!(offsets[CLIENT][LOCAL_CONTROLLER][UNAVAILABLE].is_string());
+	assert!(offsets[ENGINE][LOCAL_PLAYER][UNAVAILABLE].is_string());
+	assert_eq!(offsets[CLIENT][VIEW_RENDER]["found"], RENDERER_SLOT);
+	assert_eq!(offsets[ENGINE][DELTA_TICK]["found"], DELTA_MEMBER);
 	Ok(())
 }

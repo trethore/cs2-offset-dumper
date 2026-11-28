@@ -24,6 +24,8 @@ pub(super) struct Slots {
 	pub buttons: Option<u64>,
 	pub global_vars: Result<u64>,
 	pub entity: Option<u64>,
+	pub controller: Option<u64>,
+	pub view_render: Option<u64>,
 	pub game_rules: Option<u64>,
 	pub sensitivity: Option<(u64, u64)>,
 	pub entity_list: Option<u64>,
@@ -34,6 +36,8 @@ pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Slot
 	let mut buttons: BTreeSet<u64> = BTreeSet::new();
 	let mut entity: BTreeSet<u64> = BTreeSet::new();
 	let mut entity_list: BTreeSet<u64> = BTreeSet::new();
+	let mut controllers: BTreeSet<u64> = BTreeSet::new();
+	let mut renderers: BTreeSet<u64> = BTreeSet::new();
 	let mut rules: BTreeSet<u64> = BTreeSet::new();
 	let mut sensitivity: BTreeSet<(u64, u64)> = BTreeSet::new();
 	let mut globals: BTreeSet<(u64, u64)> = BTreeSet::new();
@@ -43,6 +47,14 @@ pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Slot
 		let bytes: Vec<u8> = mem
 			.read_raw(at(module.base, seg.rva)?.into(), usize::try_from(seg.size)?)
 			.data()?;
+		// Both paths of the local-player getter return a pointer slot. Other
+		// split-screen getters have the same shape, so check the pointee's RTTI.
+		const CONTROLLER_LOAD: &[u8] = b"\xff\x90\x10\x03\x00\x00\x48\x8b\x05";
+		const ALTERNATE_RETURN: &[u8] = b"\x5d\xc3\x0f\x1f\x00\x48\x8b\x05";
+		targets(&bytes, seg.rva, CONTROLLER_LOAD, ALTERNATE_RETURN, &mut controllers);
+		// Look up the view for the active split-screen slot (-1).
+		const VIEW_DISPATCH: &[u8] = b"\xbe\xff\xff\xff\xff\x48\x8b\x38\x48\x8b\x07\xff\x50\x40";
+		targets(&bytes, seg.rva, LEA, VIEW_DISPATCH, &mut renderers);
 		// Load the rules object and dispatch the entity-handle query through its vtable.
 		const RULES_DISPATCH: &[u8] = b"\x8b\x73\x4c\x48\x8b\x38\x48\x8b\x07\xff\x90\xf8\x00\x00\x00";
 		targets(&bytes, seg.rva, LEA, RULES_DISPATCH, &mut rules);
@@ -57,7 +69,9 @@ pub(super) fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Slot
 	buttons.retain(|rva| data_address(module, *rva, size_of::<u64>()).is_ok());
 	Ok(Slots {
 		buttons: unique(buttons),
-		game_rules: unique(rules).filter(|slot| is_rules_slot(mem, module, *slot).unwrap_or(false)),
+		controller: typed_slot(mem, module, controllers, b"19CCSPlayerController\0"),
+		view_render: typed_slot(mem, module, renderers, b"11CViewRender\0"),
+		game_rules: unique(rules).filter(|slot| slot_type(mem, module, *slot, b"13C_CSGameRules\0").unwrap_or(false)),
 		sensitivity: unique(sensitivity)
 			.filter(|(slot, field)| sensitivity::matches(mem, module, *slot, *field).unwrap_or(false)),
 		global_vars: globals::verified_slot(mem, module, &globals),
@@ -110,8 +124,18 @@ pub(super) fn input_slot(mem: &mut impl MemoryView, module: &ElfModule, instance
 	Ok(rva)
 }
 
-fn is_rules_slot(mem: &mut impl MemoryView, module: &ElfModule, rva: u64) -> Result<bool> {
+fn typed_slot(
+	mem: &mut impl MemoryView,
+	module: &ElfModule,
+	mut slots: BTreeSet<u64>,
+	type_name: &[u8],
+) -> Option<u64> {
+	slots.retain(|slot| slot_type(mem, module, *slot, type_name).unwrap_or(false));
+	unique(slots)
+}
+
+fn slot_type(mem: &mut impl MemoryView, module: &ElfModule, rva: u64, type_name: &[u8]) -> Result<bool> {
 	let object: u64 = get(mem, data_address(module, rva, size_of::<u64>())?, 0)?;
 	let vptr: u64 = get(mem, object, 0)?;
-	super::has_primary_type(mem, module, vptr, b"13C_CSGameRules\0")
+	super::has_primary_type(mem, module, vptr, type_name)
 }

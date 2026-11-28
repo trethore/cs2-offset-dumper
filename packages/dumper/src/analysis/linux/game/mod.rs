@@ -52,7 +52,7 @@ pub struct GameDump {
 	pub build_number: Option<u32>,
 	/// Network-client members are byte displacements from the object, not RVAs.
 	/// dwNetworkGameClient is the engine-relative RVA of its pointer slot.
-	/// dwSensitivity and dwGameRules are client pointer slots. dwSensitivity_sensitivity
+	/// dwLocalPlayerController, dwViewRender, dwSensitivity and dwGameRules are client pointer slots. dwSensitivity_sensitivity
 	/// is the float displacement in the pointed-to convar. Window dimensions address i32 values.
 	/// Other entries are RVAs relative to the named ELF. dwGlobalVars, dwEntityList, dwGameEntitySystem, dwInputSystem and dwButtonList are
 	/// pointer slots; dwPrediction, dwSoundSystem, dwGameTypes and dwSchemaSystem
@@ -79,6 +79,8 @@ impl GameDump {
 				CLIENT,
 				BTreeMap::from([
 					("dwCSGOInput", slot(&scans, |s| s.input).into()),
+					("dwLocalPlayerController", slot(&scans, |s| s.controller).into()),
+					("dwViewRender", slot(&scans, |s| s.view_render).into()),
 					("dwGameRules", slot(&scans, |s| s.game_rules).into()),
 					(
 						"dwSensitivity",

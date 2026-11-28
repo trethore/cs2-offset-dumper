@@ -13,6 +13,18 @@ const HEIGHT: &str = "dwWindowHeight";
 const BUILD: &str = "dwBuildNumber";
 const MAX_CLIENTS: &str = "dwNetworkGameClient_maxClients";
 const SIGNON: &str = "dwNetworkGameClient_signOnState";
+const DELTA_TICK: &str = "dwNetworkGameClient_deltaTick";
+const BACKGROUND: &str = "dwNetworkGameClient_isBackgroundMap";
+const LOCAL_PLAYER: &str = "dwNetworkGameClient_localPlayer";
+const MEMBER_KEYS: &[&str] = &[
+	SIGNON,
+	MAX_CLIENTS,
+	CLIENT_TICK,
+	SERVER_TICK,
+	DELTA_TICK,
+	BACKGROUND,
+	LOCAL_PLAYER,
+];
 const CLIENT_TICK: &str = "dwNetworkGameClient_clientTickCount";
 const SERVER_TICK: &str = "dwNetworkGameClient_serverTickCount";
 
@@ -150,6 +162,38 @@ const MEMBER_USES: &[MemberUse] = &[
 	},
 ];
 
+// Capture the member displacement, not the address of the instruction. None
+// of these sites needs a connected client or a particular current field value.
+fn client_member_uses(bytes: &[u8], members: &mut BTreeMap<&'static str, BTreeSet<u64>>) {
+	let sites: &[(&str, &[u8], &[u8])] = &[
+		// The uncompressed-packet handler invalidates the delta base with -1.
+		(
+			DELTA_TICK,
+			b"\xff\x50\x60\x84\xc0\x74\x0a\xc7\x83",
+			b"\xff\xff\xff\xff\x5b\x41\x5c\x5d\xc3",
+		),
+		// ProcessServerInfo copies the session configuration's background-map
+		// byte (protobuf field 3) into the network client, not the server object.
+		(BACKGROUND, b"\x41\x0f\xb6\x45\x72\x88\x83", b"\xe8"),
+		// The dispatch indexes the 24-byte split-screen record, loads its
+		// player number, and forwards it to the client interface.
+		(
+			LOCAL_PLAYER,
+			b"\x48\x63\xd6\x48\x8d\x14\x52\x8b\xbc\xd7",
+			b"\x48\x8b\x10\x4c\x8b\x82",
+		),
+	];
+	for &(key, prefix, suffix) in sites {
+		let values = memmem::find_iter(bytes, prefix).filter_map(|pos| {
+			let start: usize = pos + prefix.len();
+			let end: usize = start + size_of::<i32>();
+			bytes.get(end..)?.strip_prefix(suffix)?;
+			u64::try_from(i32::from_le_bytes(bytes[start..end].try_into().ok()?)).ok()
+		});
+		members.entry(key).or_default().extend(values);
+	}
+}
+
 fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Candidates> {
 	let mut candidates: Candidates = Candidates::default();
 	// The PatchVersion parser removes dots, converts the digits, and stores
@@ -161,6 +205,7 @@ fn scan(mem: &mut impl MemoryView, module: &ElfModule) -> Result<Candidates> {
 		let bytes: Vec<u8> = mem
 			.read_raw(at(module.base, seg.rva)?.into(), usize::try_from(seg.size)?)
 			.data()?;
+		client_member_uses(&bytes, &mut candidates.members);
 		window_uses(&bytes, seg.rva, &mut candidates.window);
 		targets(&bytes, seg.rva, STORE, COPY, &mut candidates.build);
 		for site in MEMBER_USES {
@@ -183,18 +228,18 @@ pub(super) fn offsets(mem: &mut impl MemoryView, report: &ModuleReport) -> (Engi
 	let (engine, mut candidates) = match scan_result {
 		Ok(pair) => pair,
 		Err(error) => {
-			for key in [BUILD, WIDTH, HEIGHT, SIGNON, MAX_CLIENTS, CLIENT_TICK, SERVER_TICK] {
+			for key in [BUILD, WIDTH, HEIGHT].into_iter().chain(MEMBER_KEYS.iter().copied()) {
 				offsets.insert(key, Finding::Unavailable(format!("{error:#}")));
 			}
 			return (offsets, None);
 		}
 	};
-	for key in [SIGNON, MAX_CLIENTS, CLIENT_TICK, SERVER_TICK] {
+	for &key in MEMBER_KEYS {
 		let disp: Result<u64> = candidates
 			.members
 			.remove(key)
 			.and_then(unique)
-			.context("missing or ambiguous labeled member load");
+			.context("missing or ambiguous network-client member use");
 		offsets.insert(key, disp.into());
 	}
 	let dims: Option<(u64, u64)> = unique(candidates.window);

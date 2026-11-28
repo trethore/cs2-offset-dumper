@@ -76,6 +76,39 @@ sensitivity: .quad sensitivity_name
  .float 1.5
 sensitivity_name: .asciz "sensitivity"
 
+.org client+0x800
+.macro controller_getter slot
+ call *0x310(%rax)
+ mov \slot(%rip),%rax
+ pop %rbp
+ ret
+ nopl (%rax)
+ mov \slot(%rip),%rax
+ ret
+.endm
+ controller_getter controller_slot
+ controller_getter decoy_slot
+ lea renderer_slot(%rip),%rax
+ mov $-1,%esi
+ mov (%rax),%rdi
+ mov (%rdi),%rax
+ call *0x40(%rax)
+
+.org client+0x900
+controller_slot: .quad controller
+renderer_slot: .quad renderer
+decoy_slot: .quad renderer
+.macro typed_object obj, type
+\obj: .quad 1f
+ .quad 0,2f
+1: .quad lookup
+2: .quad 0,3f
+3: .asciz "\type"
+ .balign 8
+.endm
+ typed_object controller,19CCSPlayerController
+ typed_object renderer,11CViewRender
+
 .org 0x2000
 engine:
  mov %eax,%edx
@@ -144,6 +177,26 @@ net_type_name: .asciz "18CNetworkGameClient"
 signon_format: .asciz "Received signon %i when at %i\n"
 maxclients_format: .asciz "Bad maxclients (%u) from server.\n"
 tick_format: .asciz "[s%5d c%5d t%6.3f] ClientPollNetworking client tick += %d -> %d\n"
+
+.org engine+0x800
+ call *0x60(%rax)
+ test %al,%al
+ jz 1f
+ movl $-1,0x160(%rbx)
+1: pop %rbx
+ pop %r12
+ pop %rbp
+ ret
+.org engine+0x830
+ movzbl 0x72(%r13),%eax
+ mov %al,0x164(%rbx)
+ call network_client_getter
+.org engine+0x850
+ movslq %esi,%rdx
+ lea (%rdx,%rdx,2),%rdx
+ mov 0x170(%rdi,%rdx,8),%edi
+ mov (%rax),%rdx
+ mov 0x270(%rdx),%r8
 
 .org 0x3000
 schema:
