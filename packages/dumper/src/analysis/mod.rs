@@ -1,90 +1,63 @@
-pub use buttons::*;
-pub use interfaces::*;
-pub use offsets::*;
-pub use schemas::*;
-
-use std::any::type_name;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+#[cfg(target_os = "linux")]
+pub mod linux;
+pub mod windows;
+// Existing analysis entry points operate on Windows modules, including connector targets.
+pub use windows::{analyze_all, buttons, interfaces, offsets, schemas};
+pub type SchemaMap = BTreeMap<String, (Vec<Class>, Vec<Enum>)>;
 
-use anyhow::Result;
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub enum ClassMetadata {
+	Unknown { name: String },
+	NetworkChangeCallback { name: String },
+	NetworkVarNames { name: String, type_name: String },
+}
 
-use log::{error, info};
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Class {
+	pub name: String,
+	pub module_name: String,
+	pub parent_name: Option<String>,
+	pub metadata: Vec<ClassMetadata>,
+	pub fields: Vec<ClassField>,
+}
 
-use memflow::prelude::v1::*;
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ClassField {
+	pub name: String,
+	pub type_name: String,
+	pub offset: i32,
+}
 
-const PATTERN_CAPTURE_SLOTS: usize = 2;
-const MAX_NAME_BYTES: usize = 128;
-mod buttons;
-mod interfaces;
-mod offsets;
-mod schemas;
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Enum {
+	pub name: String,
+	pub alignment: u8,
+	pub size: u16,
+	pub members: Vec<EnumMember>,
+}
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct EnumMember {
+	pub name: String,
+	pub value: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct TypeScope {
+	pub module_name: String,
+	pub classes: Vec<Class>,
+	pub enums: Vec<Enum>,
+}
+
+pub type ButtonMap = BTreeMap<String, u64>;
+pub type InterfaceMap = BTreeMap<String, BTreeMap<String, u64>>;
+pub type OffsetMap = BTreeMap<String, BTreeMap<String, u32>>;
 #[derive(Debug)]
 pub struct AnalysisResult {
 	pub buttons: ButtonMap,
 	pub interfaces: InterfaceMap,
 	pub offsets: OffsetMap,
 	pub schemas: SchemaMap,
-}
-
-pub fn analyze_all<P: Process + MemoryView>(process: &mut P) -> Result<AnalysisResult> {
-	let buttons: ButtonMap = analyze(process, buttons);
-
-	info!("found {} buttons", buttons.len());
-
-	let interfaces: InterfaceMap = analyze(process, interfaces);
-
-	info!(
-		"found {} interfaces across {} modules",
-		interfaces.values().map(BTreeMap::len).sum::<usize>(),
-		interfaces.len()
-	);
-
-	let offsets: OffsetMap = analyze(process, offsets);
-
-	info!(
-		"found {} offsets across {} modules",
-		offsets.values().map(BTreeMap::len).sum::<usize>(),
-		offsets.len()
-	);
-
-	let schemas: SchemaMap = analyze(process, schemas);
-
-	let (class_count, enum_count) = schemas
-		.values()
-		.fold((0, 0), |(classes, enums), (class_vec, enum_vec)| {
-			(classes + class_vec.len(), enums + enum_vec.len())
-		});
-
-	info!(
-		"found {} classes and {} enums across {} modules",
-		class_count,
-		enum_count,
-		schemas.len()
-	);
-
-	Ok(AnalysisResult {
-		buttons,
-		interfaces,
-		offsets,
-		schemas,
-	})
-}
-
-fn analyze<P, F, T>(process: &mut P, f: F) -> T
-where
-	P: Process + MemoryView,
-	F: FnOnce(&mut P) -> Result<T>,
-	T: Default,
-{
-	let name: &str = type_name::<F>();
-
-	match f(process) {
-		Ok(result) => result,
-		Err(err) => {
-			error!("failed to read {}: {}", name, err);
-
-			T::default()
-		}
-	}
 }

@@ -1,3 +1,4 @@
+use super::OffsetMap;
 use std::collections::BTreeMap;
 
 use anyhow::Result;
@@ -14,7 +15,6 @@ use super::PATTERN_CAPTURE_SLOTS;
 use phf::{Map, phf_map};
 
 const SENSITIVITY_OFFSET: Rva = 0x58;
-pub type OffsetMap = BTreeMap<String, BTreeMap<String, Rva>>;
 
 macro_rules! pattern_map {
     ($($module:ident => {

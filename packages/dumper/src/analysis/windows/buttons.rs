@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use super::ButtonMap;
 
 use anyhow::{Result, bail};
 
@@ -12,7 +12,6 @@ use pelite::pe64::{Pe, PeView};
 use crate::source2::KeyButton;
 
 const MAX_BUTTON_NAME_BYTES: usize = 32;
-pub type ButtonMap = BTreeMap<String, umem>;
 
 pub fn buttons<P: Process + MemoryView>(process: &mut P) -> Result<ButtonMap> {
 	let module: ModuleInfo = process.module_by_name("client.dll")?;

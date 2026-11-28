@@ -1,6 +1,6 @@
 use anyhow::Result;
 use dumper::{
-	analysis::{AnalysisResult, analyze_all},
+	analysis::{AnalysisResult, windows::analyze_all},
 	output::Output,
 };
 use memflow::{

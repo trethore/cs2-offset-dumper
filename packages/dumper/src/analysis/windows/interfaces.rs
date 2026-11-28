@@ -1,3 +1,4 @@
+use super::InterfaceMap;
 use std::collections::BTreeMap;
 
 use anyhow::Result;
@@ -11,8 +12,6 @@ use pelite::pe64::{Pe, PeView};
 
 use crate::memory::address;
 use crate::source2::InterfaceReg;
-
-pub type InterfaceMap = BTreeMap<String, BTreeMap<String, umem>>;
 
 pub fn interfaces<P: Process + MemoryView>(process: &mut P) -> Result<InterfaceMap> {
 	process

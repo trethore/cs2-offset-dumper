@@ -18,7 +18,7 @@ pub(super) struct Args {
 	#[arg(short = 'a', long)]
 	pub(super) connector_args: Option<String>,
 
-	/// The types of files to generate.
+	/// Windows dump formats. Native Linux discovery writes linux_modules.json.
 	#[arg(
         short,
         long,
@@ -35,9 +35,9 @@ pub(super) struct Args {
 	#[arg(short, long, default_value = "../../output")]
 	pub(super) output: PathBuf,
 
-	/// The name of the game process.
-	#[arg(short, long, default_value = "cs2.exe")]
-	pub(super) process_name: String,
+	/// Process name (default: cs2 on native Linux, cs2.exe for Windows targets).
+	#[arg(short, long)]
+	pub(super) process_name: Option<String>,
 
 	/// Increase logging verbosity. Can be specified multiple times.
 	#[arg(short, long, action = ArgAction::Count)]

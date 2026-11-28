@@ -25,7 +25,7 @@ task.quiet = true
 
 [tasks]
 # Run
-# "run:hello-world" = { run = "cargo run --locked --package hello-world" }
+"run:dumper" = { run = "cargo run --locked --package dumper --" }
 
 # Build
 build = { depends = ["build:packages", "build:lints"] }

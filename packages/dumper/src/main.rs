@@ -4,7 +4,7 @@ use std::fs::File;
 use std::str::FromStr;
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 
 use clap::Parser;
 
@@ -49,6 +49,9 @@ fn main() -> Result<()> {
 
 	CombinedLogger::init(loggers)?;
 
+	let native_linux: bool = cfg!(target_os = "linux") && args.connector.is_none();
+	let default_process: &str = if native_linux { "cs2" } else { "cs2.exe" };
+	let name: &str = args.process_name.as_deref().unwrap_or(default_process);
 	let conn_args: ConnectorArgs = args
 		.connector_args
 		.map(|s| ConnectorArgs::from_str(&s))
@@ -67,22 +70,36 @@ fn main() -> Result<()> {
 				.build()?
 		}
 		None => {
-			#[cfg(windows)]
+			#[cfg(any(windows, target_os = "linux"))]
 			{
 				memflow_native::create_os(&OsArgs::default(), LibArc::default())?
 			}
-			#[cfg(not(windows))]
+			#[cfg(not(any(windows, target_os = "linux")))]
 			{
 				anyhow::bail!("no connector specified")
 			}
 		}
 	};
 
-	let mut process: ProcessInstanceArcBox<'_> = os.process_by_name(&args.process_name)?;
+	let mut process: ProcessInstanceArcBox<'_> = os
+		.process_by_name(name)
+		.with_context(|| format!("cannot open process {name}"))?;
 
+	#[cfg(target_os = "linux")]
+	if native_linux {
+		let report: analysis::linux::ModuleReport = analysis::linux::inspect(&mut process)?;
+		report.write(&args.output)?;
+		println!(
+			"Wrote {} ELF modules to {} ({} skipped). Linux buttons, interface instances, offsets and schemas are not yet supported.",
+			report.modules.len(),
+			args.output.join("linux_modules.json").display(),
+			report.skipped.len()
+		);
+		return Ok(());
+	}
 	let now: Instant = Instant::now();
 
-	let result: AnalysisResult = analysis::analyze_all(&mut process)?;
+	let result: AnalysisResult = analysis::windows::analyze_all(&mut process)?;
 	let output: Output<'_> = Output::new(&args.file_types, args.indent_size, &args.output, &result)?;
 
 	output.dump_all(&mut process)?;

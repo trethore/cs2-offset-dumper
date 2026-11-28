@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use super::super::{Class, ClassField, ClassMetadata, Enum, EnumMember, SchemaMap, TypeScope};
+
 use std::ffi::CStr;
 
 use anyhow::{Result, bail};
@@ -10,55 +11,7 @@ use memflow::prelude::v1::*;
 use pelite::pattern;
 use pelite::pe64::{Pe, PeView};
 
-use serde::{Deserialize, Serialize};
-
 use crate::source2::*;
-
-pub type SchemaMap = BTreeMap<String, (Vec<Class>, Vec<Enum>)>;
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub enum ClassMetadata {
-	Unknown { name: String },
-	NetworkChangeCallback { name: String },
-	NetworkVarNames { name: String, type_name: String },
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Class {
-	pub name: String,
-	pub module_name: String,
-	pub parent_name: Option<String>,
-	pub metadata: Vec<ClassMetadata>,
-	pub fields: Vec<ClassField>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct ClassField {
-	pub name: String,
-	pub type_name: String,
-	pub offset: i32,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Enum {
-	pub name: String,
-	pub alignment: u8,
-	pub size: u16,
-	pub members: Vec<EnumMember>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct EnumMember {
-	pub name: String,
-	pub value: i64,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct TypeScope {
-	pub module_name: String,
-	pub classes: Vec<Class>,
-	pub enums: Vec<Enum>,
-}
 
 pub fn schemas<P: Process + MemoryView>(process: &mut P) -> Result<SchemaMap> {
 	let schema_system: SchemaSystem = read_schema_system(process)?;
