@@ -1,0 +1,155 @@
+use std::collections::BTreeMap;
+
+use anyhow::Result;
+
+use log::{debug, error};
+
+use memflow::prelude::v1::*;
+
+use pelite::pattern;
+use pelite::pattern::{Atom, save_len};
+use pelite::pe64::{Pe, PeView, Rva};
+
+use super::PATTERN_CAPTURE_SLOTS;
+use phf::{Map, phf_map};
+
+const SENSITIVITY_OFFSET: Rva = 0x58;
+pub type OffsetMap = BTreeMap<String, BTreeMap<String, Rva>>;
+
+macro_rules! pattern_map {
+    ($($module:ident => {
+        $($name:expr => $pattern:expr $(=> $callback:expr)?),+ $(,)?
+    }),+ $(,)?) => {
+        $(
+            mod $module {
+                use super::*;
+
+                pub(super) const PATTERNS: Map<
+                    &'static str,
+                    (
+                        &'static [Atom],
+                        Option<fn(&PeView<'_>, &mut BTreeMap<String, Rva>, Rva)>,
+                    ),
+                > = phf_map! {
+                    $($name => ($pattern, $($callback)?)),+
+                };
+
+                pub(super) fn offsets(view: PeView<'_>) -> BTreeMap<String, Rva> {
+                    let mut map:BTreeMap<String,Rva> = BTreeMap::new();
+
+                    for (&name, (pat, callback)) in &PATTERNS {
+                        let mut save = vec![0; save_len(pat)];
+
+                        if !view.scanner().finds_code(pat, &mut save) {
+                            error!("outdated pattern: {}", name);
+
+                            continue;
+                        }
+
+                        let rva: Rva = save[1];
+
+                        map.insert(name.to_owned(), rva);
+
+                        if let Some(callback) = callback {
+                            callback(&view, &mut map, rva);
+                        }
+                    }
+
+                    for (name, value) in &map {
+                        debug!(
+                            "found \"{}\" at {:#X} ({}.dll + {:#X})",
+                            name,
+                            *value as u64 + view.optional_header().ImageBase,
+                            stringify!($module),
+                            value
+                        );
+                    }
+
+                    map
+                }
+            }
+        )+
+    };
+}
+
+pattern_map! {
+	client => {
+		"dwCSGOInput" => pattern!("488905${'} 0f57c0 0f1105") => Some(|view, map, rva| {
+			let mut save = [0; PATTERN_CAPTURE_SLOTS];
+
+			if view.scanner().finds_code(pattern!("f2420f108428u4"), &mut save) {
+				map.insert("dwViewAngles".to_owned(), rva + save[1]);
+			}
+		}),
+		"dwEntityList" => pattern!("48890d${'} e9${} cc") => None,
+		"dwGameEntitySystem" => pattern!("488b1d${'} 48891d[4] 4c63b3") => None,
+		"dwGameEntitySystem_highestEntityIndex" => pattern!("ff81u4 4885d2") => None,
+		"dwGameRules" => pattern!("f6c1010f85${} 4c8b05${'} 4d85") => None,
+		"dwGlobalVars" => pattern!("488915${'} 488942") => None,
+		"dwGlowManager" => pattern!("488b05${'} c3 cccccccccccccccc 8b41") => None,
+		"dwLocalPlayerController" => pattern!("488b05${'} 4189be") => None,
+		"dwPlantedC4" => pattern!("488b05${'} 4532c0 4885c0 74? 443880") => None,
+		"dwPrediction" => pattern!("488d05${'} c3 cccccccccccccccc 405356 4154") => Some(|view, map, rva| {
+			let mut save = [0; PATTERN_CAPTURE_SLOTS];
+
+			if view.scanner().finds_code(pattern!("4c39b6u4 74? 4488be"), &mut save) {
+				map.insert("dwLocalPlayerPawn".to_owned(), rva + save[1]);
+			}
+		}),
+		"dwSensitivity" => pattern!("488d0d${[8]'} 0f57c9 0f28f0 f30f2ad7 f30f2acd f30f5ed1") => Some(|_view, map, _rva| {
+			map.insert("dwSensitivity_sensitivity".to_owned(), SENSITIVITY_OFFSET);
+		}),
+		"dwServerConfirmedReservation" => pattern!("488905${'} e8${} 4885db") => None,
+		"dwViewMatrix" => pattern!("488d0d${'} 48c1e006") => None,
+		"dwViewRender" => pattern!("488905${'} 488bc8 4885c0") => None,
+		"dwWeaponC4" => pattern!("488b15${'} 488b5c24? ffc0 8905${} 488bc6 488934ea 80be") => None,
+	},
+	engine2 => {
+		"dwBuildNumber" => pattern!("8905${'} 488d0d${} ff15${} 488b0d") => None,
+		"dwNetworkGameClient" => pattern!("48893d${'} ff87") => None,
+		"dwNetworkGameClient_clientTickCount" => pattern!("8b81u4 c3 cccccccccccccccccc 8b81${} c3 cccccccccccccccccc 83b9") => None,
+		"dwNetworkGameClient_deltaTick" => pattern!("4c8db7u4 4c897c24") => None,
+		"dwNetworkGameClient_isBackgroundMap" => pattern!("0fb681u4 c3 cccccccccccccccc 0fb681${} c3 cccccccccccccccc 4883ec") => None,
+		"dwNetworkGameClient_localPlayer" => pattern!("428b94d3u4 5b 49ffe3 32c0 5b c3 cccccccccccccccc 4053") => None,
+		"dwNetworkGameClient_maxClients" => pattern!("8b81u4 c3????????? 8b81[4] c3????????? 8b81") => None,
+		"dwNetworkGameClient_serverTickCount" => pattern!("8b81u4 c3 cccccccccccccccccc 83b9") => None,
+		"dwNetworkGameClient_signOnState" => pattern!("448b81u4 488d0d") => None,
+		"dwWindowHeight" => pattern!("8b05${'} 8903") => None,
+		"dwWindowWidth" => pattern!("8b05${'} 8907") => None,
+	},
+	input_system => {
+		"dwInputSystem" => pattern!("488905${'} 33c0") => None,
+	},
+	matchmaking => {
+		"dwGameTypes" => pattern!("488d0d${'} ff90") => None,
+	},
+	soundsystem => {
+		"dwSoundSystem" => pattern!("488d0d${'} e8${} 488b0d${} [3] 4c8b82") => None,
+		"dwSoundSystem_engineViewData" => pattern!("0f1007 0f1147u1 0f104f10 0f114f? 0f104720 0f1187[4]") => None,
+	},
+}
+
+pub fn offsets<P: Process + MemoryView>(process: &mut P) -> Result<OffsetMap> {
+	let mut map: OffsetMap = BTreeMap::new();
+
+	type ScanOffsets = fn(PeView<'_>) -> BTreeMap<String, Rva>;
+	let modules: &[(&str, ScanOffsets)] = &[
+		("client.dll", client::offsets),
+		("engine2.dll", engine2::offsets),
+		("inputsystem.dll", input_system::offsets),
+		("matchmaking.dll", matchmaking::offsets),
+		("soundsystem.dll", soundsystem::offsets),
+	];
+
+	for (module_name, offsets) in modules {
+		let module: ModuleInfo = process.module_by_name(module_name)?;
+
+		let buf: Vec<u8> = process.read_raw(module.base, module.size as _).data_part()?;
+
+		let view: PeView<'_> = PeView::from_bytes(&buf)?;
+
+		map.insert((*module_name).to_owned(), offsets(view));
+	}
+
+	Ok(map)
+}

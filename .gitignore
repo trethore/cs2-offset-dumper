@@ -13,3 +13,7 @@ target/
 
 # MacOS
 .DS_Store
+
+# Project specific
+output/**
+!output/.gitkeep
