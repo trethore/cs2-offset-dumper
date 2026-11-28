@@ -18,11 +18,12 @@ pub(super) struct Args {
 	#[arg(short = 'a', long)]
 	pub(super) connector_args: Option<String>,
 
-	/// Windows dump formats. Native Linux writes linux_modules.json and linux_game.json.
+	/// Export formats. info.json and native Linux diagnostic reports are always written.
 	#[arg(
         short,
         long,
         value_delimiter = ',',
+        value_parser = ["cs", "hpp", "json", "rs", "zig"],
         default_values = ["cs", "hpp", "json", "rs", "zig"]
     )]
 	pub(super) file_types: Vec<String>,

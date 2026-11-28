@@ -4,11 +4,9 @@ use std::fs;
 use std::path::Path;
 use std::{path::PathBuf, str::Chars};
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 
 use chrono::{DateTime, Utc};
-
-use memflow::prelude::v1::*;
 
 use serde_json::json;
 
@@ -23,7 +21,7 @@ mod language;
 mod schemas;
 
 enum Item<'a> {
-	Buttons(&'a ButtonMap),
+	Buttons(&'a str, &'a ButtonMap),
 	Interfaces(&'a InterfaceMap),
 	Offsets(&'a OffsetMap),
 	Schemas(&'a SchemaMap),
@@ -40,7 +38,10 @@ impl Item<'_> {
 			_ => return Err(fmt::Error),
 		};
 		match self {
-			Self::Buttons(map) => lang.document(fmt, "buttons", |fmt| write_constants(fmt, lang, map)),
+			Self::Buttons(module, map) => lang.document(fmt, "buttons", |fmt| {
+				writeln!(fmt, "// Module: {module}")?;
+				write_constants(fmt, lang, map)
+			}),
 			Self::Interfaces(map) => write_modules(fmt, lang, "interfaces", map),
 			Self::Offsets(map) => write_modules(fmt, lang, "offsets", map),
 			Self::Schemas(map) => schemas::write_code(fmt, lang, map),
@@ -48,7 +49,7 @@ impl Item<'_> {
 	}
 	fn write_json(&self, fmt: &mut Formatter<'_>) -> fmt::Result {
 		let content: String = match self {
-			Self::Buttons(map) => serde_json::to_string_pretty(&BTreeMap::from([("client.dll", map)])),
+			Self::Buttons(module, map) => serde_json::to_string_pretty(&BTreeMap::from([(module, map)])),
 			Self::Interfaces(map) => serde_json::to_string_pretty(map),
 			Self::Offsets(map) => serde_json::to_string_pretty(map),
 			Self::Schemas(map) => return schemas::write_json(fmt, map),
@@ -106,9 +107,12 @@ impl<'a> Output<'a> {
 		})
 	}
 
-	pub fn dump_all<P: MemoryView + Process>(&self, process: &mut P) -> Result<()> {
+	pub fn dump_all(&self) -> Result<()> {
 		let items: &[(&str, Item<'_>)] = &[
-			("buttons", Item::Buttons(&self.result.buttons)),
+			(
+				"buttons",
+				Item::Buttons(self.result.client_module, &self.result.buttons),
+			),
 			("interfaces", Item::Interfaces(&self.result.interfaces)),
 			("offsets", Item::Offsets(&self.result.offsets)),
 		];
@@ -118,29 +122,17 @@ impl<'a> Output<'a> {
 		}
 
 		self.dump_schemas()?;
-		self.dump_info(process)?;
+		self.dump_info()?;
 
 		Ok(())
 	}
 
-	fn dump_info<P: MemoryView + Process>(&self, process: &mut P) -> Result<()> {
+	fn dump_info(&self) -> Result<()> {
 		let file_path: PathBuf = self.out_dir.join("info.json");
-
-		let build_number: u32 = self
-			.result
-			.offsets
-			.iter()
-			.find_map(|(module_name, offsets)| {
-				let module: ModuleInfo = process.module_by_name(module_name).ok()?;
-				let offset: &u32 = offsets.iter().find(|(name, _)| *name == "dwBuildNumber")?.1;
-
-				process.read::<u32>(module.base + offset).data_part().ok()
-			})
-			.ok_or(anyhow!("failed to read build number"))?;
 
 		let content: String = serde_json::to_string_pretty(&json!({
 			"timestamp": self.timestamp.to_rfc3339(),
-			"build_number": build_number,
+			"build_number": self.result.build_number,
 		}))?;
 
 		fs::write(&file_path, &content)?;

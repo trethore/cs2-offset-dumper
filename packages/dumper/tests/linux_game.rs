@@ -1,6 +1,7 @@
 #![cfg(all(target_os = "linux", target_arch = "x86_64"))]
 
 use anyhow::{Context, Result};
+use dumper::analysis::AnalysisResult;
 use dumper::analysis::linux::{
 	ElfModule, ExecutableSegment, InterfaceEntry, ModuleReport, Registrations, game::GameDump,
 };
@@ -15,6 +16,9 @@ use std::process::{Command, Output};
 use tempfile::TempDir;
 
 const CLIENT: &str = "libclient.so";
+const ENGINE: &str = "libengine2.so";
+const BUILD_KEY: &str = "dwBuildNumber";
+const FIXTURE: &str = "libfixture.so";
 const ENTITY_SYSTEM: &str = "dwGameEntitySystem";
 const UNAVAILABLE: &str = "unavailable";
 const CLIENT_BASE: u64 = 0x1000;
@@ -53,6 +57,15 @@ fn module(name: &str, base: u64, interface: &str) -> ElfModule {
 	}
 }
 fn dump(edit: impl FnOnce(&mut [u8])) -> Result<Value> {
+	let (dir, _, _) = inspect_fixture(edit)?;
+	read_json(&dir, "linux_game.json")
+}
+
+fn read_json(dir: &TempDir, file: &str) -> Result<Value> {
+	Ok(serde_json::from_slice(&fs::read(dir.path().join(file))?)?)
+}
+
+fn inspect_fixture(edit: impl FnOnce(&mut [u8])) -> Result<(TempDir, GameDump, ModuleReport)> {
 	let dir: TempDir = TempDir::new()?;
 	let file: PathBuf = dir.path().join("image.bin");
 	let build: Output = Command::new("cc")
@@ -76,12 +89,13 @@ fn dump(edit: impl FnOnce(&mut [u8])) -> Result<Value> {
 		modules: vec![
 			module(CLIENT, CLIENT_BASE, "Source2ClientPrediction001"),
 			module("libinputsystem.so", INPUT_BASE, "InputSystemVersion001"),
-			module("libengine2.so", ENGINE_BASE, "GameResourceServiceClientV001"),
+			module(ENGINE, ENGINE_BASE, "GameResourceServiceClientV001"),
 			module("libschemasystem.so", SCHEMA_BASE, "SchemaSystem_001"),
 		],
 	};
-	GameDump::inspect(&mut mem, &report).write(dir.path())?;
-	Ok(serde_json::from_slice(&fs::read(dir.path().join("linux_game.json"))?)?)
+	let game: GameDump = GameDump::inspect(&mut mem, &report);
+	game.write(dir.path())?;
+	Ok((dir, game, report))
 }
 
 #[test]
@@ -96,10 +110,10 @@ fn reads_native_game_data() -> Result<()> {
 		result["offsets"]["libinputsystem.so"]["dwInputSystem"]["found"],
 		BUTTON_SLOT
 	);
-	assert_eq!(result["offsets"]["libengine2.so"]["dwBuildNumber"]["found"], DATA_START);
+	assert_eq!(result["offsets"][ENGINE][BUILD_KEY]["found"], DATA_START);
 	let scopes: &Value = &result["schemas"]["found"];
 	assert!(scopes["!GlobalTypes"]["found"]["classes"].is_object());
-	let scope: &Value = &scopes["libfixture.so"]["found"];
+	let scope: &Value = &scopes[FIXTURE]["found"];
 	let class: &Value = &scope["classes"]["FixturePlayer"];
 	assert_eq!(class["parent"], "Entity");
 	assert_eq!(class["fields"][0]["type_name"], "int32");
@@ -120,7 +134,7 @@ fn malformed_list_and_pool_do_not_hide_independent_results() -> Result<()> {
 			.context("expected button failure")?
 			.contains("cyclic")
 	);
-	assert!(result["schemas"]["found"]["libfixture.so"][UNAVAILABLE].is_string());
+	assert!(result["schemas"]["found"][FIXTURE][UNAVAILABLE].is_string());
 	assert_eq!(result["offsets"][CLIENT][ENTITY_SYSTEM]["found"], ENTITY_SLOT);
 	Ok(())
 }
@@ -154,10 +168,35 @@ fn ambiguous_engine_build_number_is_unavailable() -> Result<()> {
 		bytes.copy_within(start..start + STORE_AND_LEA_LEN, start + SECOND_STORE);
 	})?;
 	assert!(
-		result["offsets"]["libengine2.so"]["dwBuildNumber"][UNAVAILABLE]
+		result["offsets"][ENGINE][BUILD_KEY][UNAVAILABLE]
 			.as_str()
 			.context("expected rejection")?
 			.contains("ambiguous")
 	);
+	Ok(())
+}
+
+#[test]
+fn shared_exports_keep_native_module_names_and_values() -> Result<()> {
+	let (dir, game, report) = inspect_fixture(|_| {})?;
+	let result: AnalysisResult = game.into_analysis(&report)?;
+	dumper::output::Output::new(&["json".to_owned(), "rs".to_owned()], 1, dir.path(), &result)?.dump_all()?;
+	assert_eq!(read_json(&dir, "buttons.json")?[CLIENT]["jump"], BUTTON_STATE);
+	assert_eq!(
+		read_json(&dir, "interfaces.json")?[CLIENT]["Source2ClientPrediction001"],
+		INSTANCE
+	);
+	let offsets: Value = read_json(&dir, "offsets.json")?;
+	assert_eq!(offsets[ENGINE][BUILD_KEY], DATA_START);
+	assert!(offsets.get("libsoundsystem.so").is_none());
+	const FIXTURE_BUILD: u32 = 12345;
+	assert_eq!(read_json(&dir, "info.json")?["build_number"], FIXTURE_BUILD);
+	let schema: Value = read_json(&dir, "libfixture_so.json")?;
+	assert_eq!(
+		schema[FIXTURE]["classes"]["FixturePlayer"]["fields"]["score"],
+		FIELD_OFFSET
+	);
+	assert!(dir.path().join("_GlobalTypes.rs").is_file());
+	assert!(fs::read_to_string(dir.path().join("buttons.rs"))?.contains("// Module: libclient.so"));
 	Ok(())
 }

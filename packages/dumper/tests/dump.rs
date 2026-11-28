@@ -79,7 +79,7 @@ fn analyzes_fixture_and_writes_each_format() -> Result<()> {
 		.into_iter()
 		.map(String::from)
 		.collect();
-	Output::new(&formats, 1, dir.path(), &result)?.dump_all(&mut process)?;
+	Output::new(&formats, 1, dir.path(), &result)?.dump_all()?;
 	let schema: Value = serde_json::from_slice(&fs::read(dir.path().join("client_dll.json"))?)?;
 	let player: &Value = &schema[CLIENT]["classes"]["Player"];
 	assert_eq!(player["parent"], "Entity");

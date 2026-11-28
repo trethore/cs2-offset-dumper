@@ -13,6 +13,7 @@ use memflow::prelude::v1::{MemoryView, PartialResultExt, Pod};
 use serde::Serialize;
 
 mod client;
+mod export;
 mod schemas;
 pub use schemas::Scope;
 
@@ -45,6 +46,7 @@ impl<T> From<Result<T>> for Finding<T> {
 #[derive(Serialize)]
 pub struct GameDump {
 	pub buttons: Finding<ButtonMap>,
+	pub build_number: Option<u32>,
 	/// RVAs relative to the named ELF. dwGameEntitySystem, dwInputSystem and dwButtonList are
 	/// pointer slots; dwPrediction, dwSoundSystem, dwGameTypes and dwSchemaSystem
 	/// are direct interface objects. dwBuildNumber addresses a u32. dwCSGOInput is the direct input object.
@@ -63,7 +65,8 @@ impl GameDump {
 		let schemas: Finding<Scopes> = schemas::read(mem, &schema, report).into();
 		let input_slot: Result<u64> = module(report, INPUT)
 			.and_then(|m| client::input_slot(mem, m, instance(report, INPUT, "InputSystemVersion001")?));
-		let build: Result<u64> = module(report, ENGINE).and_then(|m| build_number(mem, m));
+		let build: Result<(u64, u32)> = module(report, ENGINE).and_then(|m| build_number(mem, m));
+		let build_number: Option<u32> = build.as_ref().ok().map(|(_, value)| *value);
 		let mut offsets: GameOffsets = BTreeMap::from([
 			(
 				CLIENT,
@@ -73,7 +76,10 @@ impl GameDump {
 					("dwGameEntitySystem", entity.into()),
 				]),
 			),
-			(ENGINE, BTreeMap::from([("dwBuildNumber", build.into())])),
+			(
+				ENGINE,
+				BTreeMap::from([("dwBuildNumber", build.map(|(rva, _)| rva).into())]),
+			),
 			(INPUT, BTreeMap::from([("dwInputSystem", input_slot.into())])),
 			(SCHEMA, BTreeMap::from([("dwSchemaSystem", schema.into())])),
 		]);
@@ -90,6 +96,7 @@ impl GameDump {
 
 		Self {
 			buttons: buttons.into(),
+			build_number,
 			offsets,
 			schemas,
 		}
@@ -189,7 +196,7 @@ fn rip_target(bytes: &[u8], rva: u64, end: usize, opcode: &[u8]) -> Option<u64> 
 	rva.checked_add(end as u64)?.checked_add_signed(i64::from(offset))
 }
 
-fn build_number(mem: &mut impl MemoryView, module: &ElfModule) -> Result<u64> {
+fn build_number(mem: &mut impl MemoryView, module: &ElfModule) -> Result<(u64, u32)> {
 	// The PatchVersion parser removes dots, converts the digits, and stores
 	// the u32 before copying the original string. ClientVersion is separate.
 	const STORE: &[u8] = b"\x89\xc2\x4c\x89\xf6\x49\x83\xc4\x08\x89\x15";
@@ -206,5 +213,5 @@ fn build_number(mem: &mut impl MemoryView, module: &ElfModule) -> Result<u64> {
 	let rva: u64 = unique(slots).context("missing or ambiguous engine build-number signature")?;
 	let value: u32 = get(mem, at(module.base, rva)?, 0)?;
 	ensure!(value != 0, "engine build number is not initialized");
-	Ok(rva)
+	Ok((rva, value))
 }

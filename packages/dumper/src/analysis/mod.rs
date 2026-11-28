@@ -53,9 +53,11 @@ pub struct TypeScope {
 
 pub type ButtonMap = BTreeMap<String, u64>;
 pub type InterfaceMap = BTreeMap<String, BTreeMap<String, u64>>;
-pub type OffsetMap = BTreeMap<String, BTreeMap<String, u32>>;
+pub type OffsetMap = BTreeMap<String, BTreeMap<String, u64>>;
 #[derive(Debug)]
 pub struct AnalysisResult {
+	pub client_module: &'static str,
+	pub build_number: Option<u32>,
 	pub buttons: ButtonMap,
 	pub interfaces: InterfaceMap,
 	pub offsets: OffsetMap,

@@ -56,7 +56,15 @@ pub fn analyze_all<P: Process + MemoryView>(process: &mut P) -> Result<AnalysisR
 		schemas.len()
 	);
 
+	let build_number: Option<u32> = offsets.get("engine2.dll").and_then(|values| {
+		let offset: &u64 = values.get("dwBuildNumber")?;
+		let module: ModuleInfo = process.module_by_name("engine2.dll").ok()?;
+		process.read(module.base + *offset).data().ok()
+	});
+
 	Ok(AnalysisResult {
+		client_module: "client.dll",
+		build_number,
 		buttons,
 		interfaces,
 		offsets,

@@ -36,10 +36,7 @@ impl Language {
 			return fmt.block(&format!("namespace CS2Dumper.{}", AsPascalCase(section)), false, body);
 		}
 		let heading: &str = self.write_header(fmt, section)?;
-		fmt.block(heading, self == Self::Zig, |fmt| {
-			write_button_module(fmt, section)?;
-			self.scope(fmt, section, body)
-		})
+		fmt.block(heading, self == Self::Zig, |fmt| self.scope(fmt, section, body))
 	}
 	fn write_header(self, fmt: &mut Formatter<'_>, section: &str) -> Result<&'static str, fmt::Error> {
 		Ok(match self {
@@ -77,13 +74,6 @@ impl Language {
 			Self::Zig => writeln!(fmt, "pub const {}: usize = {value:#X};", zig_ident(name)),
 		}
 	}
-}
-
-fn write_button_module(fmt: &mut Formatter<'_>, section: &str) -> fmt::Result {
-	if section == "buttons" {
-		writeln!(fmt, "// Module: client.dll")?;
-	}
-	Ok(())
 }
 
 fn rust_attributes(section: &str) -> &str {

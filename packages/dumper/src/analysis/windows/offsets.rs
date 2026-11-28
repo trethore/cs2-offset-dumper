@@ -148,7 +148,13 @@ pub fn offsets<P: Process + MemoryView>(process: &mut P) -> Result<OffsetMap> {
 
 		let view: PeView<'_> = PeView::from_bytes(&buf)?;
 
-		map.insert((*module_name).to_owned(), offsets(view));
+		map.insert(
+			(*module_name).to_owned(),
+			offsets(view)
+				.into_iter()
+				.map(|(name, rva)| (name, u64::from(rva)))
+				.collect(),
+		);
 	}
 
 	Ok(map)

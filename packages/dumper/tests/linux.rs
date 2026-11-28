@@ -120,12 +120,13 @@ fn factory_rva_matches_runtime_address_in_fixed_executable() -> Result<()> {
 }
 
 #[test]
-fn native_cli_writes_inventory_not_windows_dumps() -> Result<()> {
+fn native_cli_writes_selected_exports_and_diagnostic_reports() -> Result<()> {
 	let dir: TempDir = TempDir::new()?;
 	// Give this process a unique name so the test never opens a user's running game.
 	let name: String = format!("elf-inventory-{}", id());
 	let output: Output = Command::new(env!("CARGO_BIN_EXE_dumper"))
 		.arg0(&name)
+		.args(["--file-types", "rs"])
 		.arg("--process-name")
 		.arg(name)
 		.arg("--no-log-file")
@@ -143,6 +144,9 @@ fn native_cli_writes_inventory_not_windows_dumps() -> Result<()> {
 			.any(|module| module["name"] == "dumper")
 	);
 	assert!(!generated.join("offsets.json").exists());
+	assert!(generated.join("offsets.rs").is_file());
+	let info: Value = serde_json::from_slice(&fs::read(generated.join("info.json"))?)?;
+	assert_eq!(info.get("build_number"), Some(&Value::Null));
 	assert!(String::from_utf8(output.stdout)?.contains("linux_game.json"));
 	Ok(())
 }

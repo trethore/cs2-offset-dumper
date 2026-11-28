@@ -85,8 +85,9 @@ fn main() -> Result<()> {
 		.process_by_name(name)
 		.with_context(|| format!("cannot open process {name}"))?;
 
+	let now: Instant = Instant::now();
 	#[cfg(target_os = "linux")]
-	if native_linux {
+	let result: AnalysisResult = if native_linux {
 		let report: analysis::linux::ModuleReport = analysis::linux::inspect(&mut process)?;
 		report.write(&args.output)?;
 		let game: analysis::linux::game::GameDump = analysis::linux::game::GameDump::inspect(&mut process, &report);
@@ -97,14 +98,15 @@ fn main() -> Result<()> {
 			args.output.join("linux_modules.json").display(),
 			report.skipped.len()
 		);
-		return Ok(());
-	}
-	let now: Instant = Instant::now();
-
+		game.into_analysis(&report)?
+	} else {
+		analysis::windows::analyze_all(&mut process)?
+	};
+	#[cfg(not(target_os = "linux"))]
 	let result: AnalysisResult = analysis::windows::analyze_all(&mut process)?;
 	let output: Output<'_> = Output::new(&args.file_types, args.indent_size, &args.output, &result)?;
 
-	output.dump_all(&mut process)?;
+	output.dump_all()?;
 
 	info!("analysis completed in {:.2?}", now.elapsed());
 
